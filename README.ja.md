@@ -86,6 +86,12 @@ Debian と Ubuntu（22.04 以降）向けには、Releases ページに `.deb` �
 sudo apt install ./rigtop_*_amd64.deb
 ```
 
+[deb-get](https://github.com/wimpysworld/deb-get) からもインストールできます（新しい版は `deb-get upgrade` で入ります）。
+
+```sh
+deb-get install rigtop
+```
+
 Windows では、Microsoft Store（上）のほかに [Scoop](https://scoop.sh) で [akivajp のバケット](https://github.com/akivajp/scoop-bucket) からもインストールできます（スタートメニューに rigtop-gui が登録され、`scoop update rigtop` で更新できます）。Scoop の既定のバケット（main・extras）には無いので、先にバケットを追加してください（追加するまでは `scoop search rigtop` でも見つかりません）。
 
 ```powershell

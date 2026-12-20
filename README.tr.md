@@ -86,6 +86,12 @@ Debian ve Ubuntu'da (22.04 veya üzeri), Releases sayfasında `.deb` paketleri d
 sudo apt install ./rigtop_*_amd64.deb
 ```
 
+Ya da [deb-get](https://github.com/wimpysworld/deb-get) ile kurabilirsiniz; yeni sürümler `deb-get upgrade` ile yüklenir:
+
+```sh
+deb-get install rigtop
+```
+
 Windows'ta Microsoft Store'un (yukarıda) yanı sıra [Scoop](https://scoop.sh) ile [akivajp bucket](https://github.com/akivajp/scoop-bucket) üzerinden kurabilirsiniz; bu ayrıca `rigtop-gui`'yi Başlat menüsüne ekler (`scoop update rigtop` ile güncellenir). rigtop, Scoop'un varsayılan bucket'larında (main, extras) yer almaz; bu nedenle `scoop search rigtop` yalnızca bucket eklendikten sonra bulur:
 
 ```powershell
