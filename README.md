@@ -484,6 +484,8 @@ rigtop collects no telemetry. It connects only to:
 
 Widgets run the commands you configure. Updating rigtop on a remote host (when you ask) makes that host download the release from github.com.
 
+Process command lines are shown with secrets hidden: values of options and variables named like a key, token or password (`--api-key`, `HF_TOKEN=`), passwords in URLs and authorization headers become `[redacted]`. A monitored host hides them before sending its processes over SSH. This is a best effort: a secret under an unusual name still shows.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.

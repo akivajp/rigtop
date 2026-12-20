@@ -16,6 +16,11 @@ include breaking changes).
   `[gpu] nvapi = false` turns them off). AMD: amdgpu's `mem` and `junction`
   sensors. A memory temperature of 100 °C or more is a warning
   (`[alerts] gpu_memory_warning_celsius`).
+- Secrets in process command lines are hidden (`[redacted]`): values of
+  options and environment variables named like a key, token or password
+  (`--api-key`, `--hf-token=`, `HF_TOKEN=`), passwords in URLs and
+  authorization headers. A remote host hides them before sending its
+  processes over SSH.
 
 ## [0.37.0] - 2026-11-28
 

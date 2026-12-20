@@ -321,12 +321,9 @@ impl SystemCollector {
                             .unwrap_or_else(|| uid.to_string())
                     })
                     .unwrap_or_default();
-                let command = p
-                    .cmd()
-                    .iter()
-                    .map(|arg| arg.to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                // Secrets (API keys, passwords) never leave this machine.
+                let args: Vec<_> = p.cmd().iter().map(|arg| arg.to_string_lossy()).collect();
+                let command = crate::redact::redact_args(&args).join(" ");
                 let name = p.name().to_string_lossy();
                 let leading: Vec<_> = p
                     .cmd()
