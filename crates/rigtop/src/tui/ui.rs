@@ -1793,6 +1793,9 @@ fn draw_network(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     if let Some(speed) = selected.and_then(link_label) {
         title.push(dim(format!("{speed} ")));
     }
+    if let Some(errors) = selected.map(|n| n.recent_errors).filter(|e| *e > 0) {
+        title.push(colored(format!("err {errors} "), WARN));
+    }
     title.push(dim("n:next "));
     let block = panel("net", NET_TITLE).title_top(Line::from(title).right_aligned());
     let inner = block.inner(area);

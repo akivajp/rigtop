@@ -4,22 +4,32 @@
 //! error when unknown). Wireless drivers do not; their current bit rates come
 //! from nl80211, which is read here through `iw dev <iface> link` at most
 //! every [`WIRELESS_REFRESH`] to keep the cost of spawning it negligible.
+//!
+//! Error counters (`statistics/{rx,tx}_errors`) count from when the
+//! interface came up, so only their growth over the last hour is reported.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use super::{SysRoots, read_i64, read_trimmed};
+use super::{SysRoots, read_i64, read_trimmed, read_u64};
 use crate::snapshot::{NetworkStats, WirelessLink};
 
 /// How often Wi-Fi bit rates are refreshed.
 const WIRELESS_REFRESH: Duration = Duration::from_secs(10);
+/// How far back errors count as recent.
+const ERROR_WINDOW: Duration = Duration::from_secs(3600);
+/// How often an error count is kept for later comparison.
+const ERROR_SAMPLE_EVERY: Duration = Duration::from_secs(60);
 
 /// Adds link information to network statistics, caching Wi-Fi queries.
 #[derive(Debug, Default)]
 pub struct NetLinkReader {
     /// Last Wi-Fi query per interface: when it ran and what it returned.
     wireless: HashMap<String, (Instant, Option<WirelessLink>)>,
+    /// Error totals per interface, about one a minute over the last hour,
+    /// oldest first.
+    errors: HashMap<String, VecDeque<(Instant, u64)>>,
 }
 
 impl NetLinkReader {
@@ -45,10 +55,44 @@ impl NetLinkReader {
             if dir.join("wireless").is_dir() {
                 net.wireless = self.wireless_link(&net.name, now);
             }
+            let statistics = dir.join("statistics");
+            if let (Some(rx), Some(tx)) = (
+                read_u64(&statistics.join("rx_errors")),
+                read_u64(&statistics.join("tx_errors")),
+            ) {
+                net.recent_errors = self.recent_errors(&net.name, rx + tx, now);
+            }
         }
         // Forget interfaces that disappeared (USB adapters, VPNs).
         self.wireless
             .retain(|name, _| networks.iter().any(|n| &n.name == name));
+        self.errors
+            .retain(|name, _| networks.iter().any(|n| &n.name == name));
+    }
+
+    /// How much `total` (an interface's error count) grew in the last hour.
+    fn recent_errors(&mut self, name: &str, total: u64, now: Instant) -> u64 {
+        let history = self.errors.entry(name.to_owned()).or_default();
+        // The counters start over when the interface is set up again.
+        if history.back().is_some_and(|&(_, last)| total < last) {
+            history.clear();
+        }
+        while history
+            .front()
+            .is_some_and(|&(at, _)| now.saturating_duration_since(at) > ERROR_WINDOW)
+            // Keep one sample to compare with when no newer one is old enough.
+            && history.len() > 1
+        {
+            history.pop_front();
+        }
+        if history
+            .back()
+            .is_none_or(|&(at, _)| now.saturating_duration_since(at) >= ERROR_SAMPLE_EVERY)
+        {
+            history.push_back((now, total));
+        }
+        let oldest = history.front().map_or(total, |&(_, t)| t);
+        total.saturating_sub(oldest)
     }
 
     fn wireless_link(&mut self, name: &str, now: Instant) -> Option<WirelessLink> {
@@ -142,5 +186,22 @@ Connected to 04:42:1a:e4:c4:34 (on wlp7s0)
         assert_eq!(networks[1].link_up, Some(false));
         assert_eq!(networks[2].link_up, None);
         assert!(networks[0].wireless.is_none());
+    }
+
+    #[test]
+    fn counts_errors_of_the_last_hour() {
+        let mut reader = NetLinkReader::new();
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        // Errors from before rigtop started do not count.
+        assert_eq!(reader.recent_errors("eth0", 100, at(0)), 0);
+        assert_eq!(reader.recent_errors("eth0", 103, at(30)), 3);
+        assert_eq!(reader.recent_errors("eth0", 110, at(1800)), 10);
+        // An hour after the first ones, only those since half an hour ago.
+        assert_eq!(reader.recent_errors("eth0", 110, at(3700)), 0);
+        assert_eq!(reader.recent_errors("eth0", 112, at(3760)), 2);
+        // The counters start over after the link is set up again.
+        assert_eq!(reader.recent_errors("eth0", 1, at(3800)), 0);
+        assert_eq!(reader.recent_errors("eth0", 4, at(3810)), 3);
     }
 }

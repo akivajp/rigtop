@@ -1179,12 +1179,9 @@ fn network_title(ui: &mut Ui, state: &mut GuiState) {
         return;
     };
     let current = state.history.net_interface.clone().unwrap_or_default();
-    let speed = snapshot
-        .networks
-        .iter()
-        .find(|n| n.name == current)
-        .and_then(link_label)
-        .unwrap_or_default();
+    let selected = snapshot.networks.iter().find(|n| n.name == current);
+    let speed = selected.and_then(link_label).unwrap_or_default();
+    let errors = selected.map_or(0, |n| n.recent_errors);
     let names: Vec<String> = snapshot.networks.iter().map(|n| n.name.clone()).collect();
     let mut chosen = None;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1197,6 +1194,10 @@ fn network_title(ui: &mut Ui, state: &mut GuiState) {
             state.view_actions.push(ViewAction::ToggleAddresses);
         }
         ui.label(dim(speed));
+        if errors > 0 {
+            ui.label(colored(format!("err {errors}"), WARN))
+                .on_hover_text("receive and transmit errors in the last hour");
+        }
         egui::ComboBox::from_label("interface")
             .selected_text(&current)
             .show_ui(ui, |ui| {

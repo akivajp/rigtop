@@ -29,6 +29,7 @@
 //! gpu_warning_celsius = 85
 //! gpu_memory_warning_celsius = 100  # VRAM junction (GeForce: through NvAPI)
 //! drive_warning_celsius = 70  # SMART or NVMe sensor
+//! network_errors_warning = 1  # interface errors in the last hour (Linux)
 //! memory_warning_percent = 90 # memory in use (without cache)
 //! memory_ecc_corrected_warning = 1  # corrected ECC errors since boot (Linux EDAC)
 //! gpu_memory_warning_percent = 0  # VRAM; off: frameworks reserve most of it
@@ -575,6 +576,9 @@ pub struct AlertsConfig {
     pub gpu_memory_warning_celsius: f32,
     /// Drive temperature (°C, from SMART or the NVMe sensor) for a warning.
     pub drive_warning_celsius: f32,
+    /// Receive and transmit errors of a network interface in the last hour
+    /// (Linux) for a warning: a bad cable, port or transceiver.
+    pub network_errors_warning: u64,
     /// Memory in use (%, page cache not counted) for a warning.
     pub memory_warning_percent: f64,
     /// Corrected ECC errors of the system memory since boot for a warning
@@ -608,6 +612,7 @@ impl Default for AlertsConfig {
             gpu_warning_celsius: 85.0,
             gpu_memory_warning_celsius: 100.0,
             drive_warning_celsius: 70.0,
+            network_errors_warning: 1,
             memory_warning_percent: 90.0,
             memory_ecc_corrected_warning: 1,
             gpu_memory_warning_percent: 0.0,

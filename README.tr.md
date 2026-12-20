@@ -396,6 +396,7 @@ cpu_warning_celsius = 96    # hottest CPU reading
 gpu_warning_celsius = 85
 gpu_memory_warning_celsius = 100  # VRAM junction (GDDR6X slows down at 110)
 drive_warning_celsius = 70  # SMART or NVMe sensor
+network_errors_warning = 1  # network interface errors in the last hour (Linux): cable, port, transceiver
 memory_warning_percent = 90 # memory in use (without cache, nor the ZFS ARC it can free)
 memory_ecc_corrected_warning = 1  # corrected ECC errors since boot (Linux EDAC); uncorrected ones are critical
 gpu_memory_warning_percent = 0  # VRAM; off: PyTorch, JAX etc. reserve most of it

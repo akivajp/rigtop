@@ -1584,6 +1584,20 @@ pub fn alerts_with(snapshot: &Snapshot, limits: &AlertsConfig) -> Vec<Alert> {
             add(Severity::Warning, format!("{device} at {celsius:.0}°C"));
         }
     }
+    for net in &snapshot.networks {
+        if reached(
+            net.recent_errors as f64,
+            limits.network_errors_warning as f64,
+        ) {
+            add(
+                Severity::Warning,
+                format!(
+                    "{}: {} errors in the last hour",
+                    net.name, net.recent_errors
+                ),
+            );
+        }
+    }
     // Stable sort keeps the order above within each severity.
     alerts.sort_by_key(|a| std::cmp::Reverse(a.severity));
     alerts
@@ -3131,6 +3145,27 @@ mod tests {
             ..Default::default()
         };
         assert!(texts(&filling(Some(60)), &off).is_empty());
+    }
+
+    #[test]
+    fn network_errors_are_alerts() {
+        let snapshot = Snapshot {
+            networks: vec![NetworkStats {
+                name: "eno1".to_owned(),
+                recent_errors: 12,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let alerts = alerts_with(&snapshot, &AlertsConfig::default());
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].text, "eno1: 12 errors in the last hour");
+        assert_eq!(alerts[0].severity, Severity::Warning);
+        let off = AlertsConfig {
+            network_errors_warning: 0,
+            ..Default::default()
+        };
+        assert!(alerts_with(&snapshot, &off).is_empty());
     }
 
     #[test]

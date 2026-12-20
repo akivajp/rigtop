@@ -25,6 +25,10 @@ include breaking changes).
   panel's title ("ECC ok", "ECC 3 corrected"). Uncorrected errors are
   critical; corrected ones are a warning from
   `[alerts] memory_ecc_corrected_warning` (1 by default, 0 turns it off).
+- Errors of a network interface in the last hour (Linux: receive and
+  transmit errors, such as CRC errors from a bad cable) are a warning
+  (`[alerts] network_errors_warning`, 1 by default), and show next to the
+  link speed of the interface on display ("err 12").
 
 ## [0.37.0] - 2026-11-28
 

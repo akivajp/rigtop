@@ -1055,6 +1055,11 @@ pub struct NetworkStats {
     /// The interface's addresses with their prefix length
     /// (`"192.168.1.10/24"`), IPv4 first; IPv6 link-local ones are left out.
     pub addresses: Vec<String>,
+    /// Receive and transmit errors (bad frames, CRC errors, carrier
+    /// losses) in the last hour, as seen since rigtop started (Linux).
+    /// Dropped packets are not counted: drivers count frames nobody wanted
+    /// (unknown protocols) as drops.
+    pub recent_errors: u64,
 }
 
 /// State of a Wi-Fi link.
