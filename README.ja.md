@@ -114,6 +114,12 @@ git clone https://github.com/akivajp/rigtop.git
 cd rigtop/packaging/aur/rigtop && makepkg -si
 ```
 
+AUR には、有志の方が管理するリリースのバイナリ版 [`rigtop-bin`](https://aur.archlinux.org/packages/rigtop-bin) もあります（端末版のみ）。
+
+```sh
+yay -S rigtop-bin
+```
+
 ### アンインストール
 
 | 入れ方 | 削除の方法 |
@@ -124,7 +130,7 @@ cd rigtop/packaging/aur/rigtop && makepkg -si
 | Scoop | `scoop uninstall rigtop` |
 | Homebrew | `brew uninstall rigtop` |
 | `cargo install` | `cargo uninstall rigtop rigtop-gui` |
-| PKGBUILD | `sudo pacman -R rigtop` |
+| PKGBUILD・`rigtop-bin` | `sudo pacman -R rigtop`（または `rigtop-bin`） |
 | アーカイブ | 展開したファイルを削除 |
 
 設定していれば、[SMART の収集](#smart-と-btrfs-の-scrub-結果任意)は `sudo rigtop --uninstall-collector` で、集めたファイルごと削除できます。[CPU 電力](#cpu-の消費電力rapl)の udev ルールは `/etc/udev/rules.d/90-rigtop-rapl.rules` です。設定は `~/.config/rigtop/`（Windows は `%APPDATA%\rigtop\`）に、GUI のウィンドウの配置は `~/.local/share/rigtop/`（macOS は `~/Library/Application Support/rigtop/`、Windows は `%APPDATA%\rigtop\data\`）にあります。Microsoft Store 版はどちらもパッケージのフォルダーの中に置き、アンインストールで Windows が一緒に消します。GUI から LibreHardwareMonitor を入れた場合は `winget uninstall LibreHardwareMonitor.LibreHardwareMonitor` で削除できます。

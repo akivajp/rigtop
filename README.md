@@ -114,6 +114,12 @@ git clone https://github.com/akivajp/rigtop.git
 cd rigtop/packaging/aur/rigtop && makepkg -si
 ```
 
+The community-maintained [`rigtop-bin`](https://aur.archlinux.org/packages/rigtop-bin) on the AUR packages the release binary (terminal version only):
+
+```sh
+yay -S rigtop-bin
+```
+
 ### Uninstall
 
 | Installed with | Remove with |
@@ -124,7 +130,7 @@ cd rigtop/packaging/aur/rigtop && makepkg -si
 | Scoop | `scoop uninstall rigtop` |
 | Homebrew | `brew uninstall rigtop` |
 | `cargo install` | `cargo uninstall rigtop rigtop-gui` |
-| PKGBUILD | `sudo pacman -R rigtop` |
+| PKGBUILD or `rigtop-bin` | `sudo pacman -R rigtop` (or `rigtop-bin`) |
 | An archive | Delete the files you extracted |
 
 Then, if you set them up: `sudo rigtop --uninstall-collector` removes the [SMART collector](#smart-and-btrfs-scrub-results-optional) and its files, and the udev rule for [CPU power](#cpu-power-rapl) is `/etc/udev/rules.d/90-rigtop-rapl.rules`. Settings are in `~/.config/rigtop/` (Windows: `%APPDATA%\rigtop\`), and the GUI keeps its window layout in `~/.local/share/rigtop/` (macOS: `~/Library/Application Support/rigtop/`, Windows: `%APPDATA%\rigtop\data\`); the Microsoft Store's copy keeps both inside its package folder, which Windows removes with it. LibreHardwareMonitor, if the GUI installed it for you: `winget uninstall LibreHardwareMonitor.LibreHardwareMonitor`.

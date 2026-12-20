@@ -114,6 +114,12 @@ git clone https://github.com/akivajp/rigtop.git
 cd rigtop/packaging/aur/rigtop && makepkg -si
 ```
 
+AUR'da topluluk tarafından sürdürülen [`rigtop-bin`](https://aur.archlinux.org/packages/rigtop-bin) paketi, sürüm ikili dosyasını sunar (yalnızca terminal sürümü):
+
+```sh
+yay -S rigtop-bin
+```
+
 ### Kaldırma
 
 | Kurulum yöntemi | Kaldırma komutu |
@@ -124,7 +130,7 @@ cd rigtop/packaging/aur/rigtop && makepkg -si
 | Scoop | `scoop uninstall rigtop` |
 | Homebrew | `brew uninstall rigtop` |
 | `cargo install` | `cargo uninstall rigtop rigtop-gui` |
-| PKGBUILD | `sudo pacman -R rigtop` |
+| PKGBUILD veya `rigtop-bin` | `sudo pacman -R rigtop` (veya `rigtop-bin`) |
 | Arşiv | Çıkardığınız dosyaları silin |
 
 Ardından, eğer kurduysanız: `sudo rigtop --uninstall-collector` komutu [SMART toplayıcısını](#smart-ve-btrfs-scrub-sonuçları-isteğe-bağlı) ve dosyalarını kaldırır; [CPU gücü](#cpu-gücü-rapl) için udev kuralı `/etc/udev/rules.d/90-rigtop-rapl.rules` dosyasındadır. Ayarlar `~/.config/rigtop/` (Windows: `%APPDATA%\rigtop\`) konumunda, GUI pencere düzeni ise `~/.local/share/rigtop/` (macOS: `~/Library/Application Support/rigtop/`, Windows: `%APPDATA%\rigtop\data\`) konumunda tutulur; Microsoft Store kopyası her ikisini de kendi paket klasöründe saklar ve Windows kaldırma sırasında bunları da siler. GUI sizin için LibreHardwareMonitor kurduysa: `winget uninstall LibreHardwareMonitor.LibreHardwareMonitor`.
