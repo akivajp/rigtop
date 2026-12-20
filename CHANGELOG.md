@@ -7,6 +7,16 @@ include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- GPU memory (VRAM junction) and hotspot temperatures, next to the VRAM bar
+  and on overview cards. NVIDIA: NVML's memory temperature on data-center
+  cards; on GeForce cards (where NVML has none) the driver's NvAPI on Linux,
+  through thermal queries NVIDIA does not document (read-only, no root;
+  `[gpu] nvapi = false` turns them off). AMD: amdgpu's `mem` and `junction`
+  sensors. A memory temperature of 100 °C or more is a warning
+  (`[alerts] gpu_memory_warning_celsius`).
+
 ## [0.37.0] - 2026-11-28
 
 ### Changed

@@ -394,6 +394,7 @@ filesystem_critical_percent = 97
 filesystem_full_warning_hours = 24  # full this soon at the last half hour's rate
 cpu_warning_celsius = 96    # hottest CPU reading
 gpu_warning_celsius = 85
+gpu_memory_warning_celsius = 100  # VRAM junction (GDDR6X slows down at 110)
 drive_warning_celsius = 70  # SMART or NVMe sensor
 memory_warning_percent = 90 # memory in use (without cache, nor the ZFS ARC it can free)
 gpu_memory_warning_percent = 0  # VRAM; off: PyTorch, JAX etc. reserve most of it
@@ -451,6 +452,9 @@ public_ip_interval = "30m"
 # line in the host view, none on overview cards), "hide", or "full".
 # A host with only an integrated GPU always shows it in full.
 integrated = "compact"
+# Memory and hotspot temperatures of GeForce cards come from NvAPI, whose
+# thermal queries NVIDIA does not document (read-only); false turns it off.
+nvapi = true
 
 [lhm]
 # Windows: LibreHardwareMonitor's web server ("" to disable).

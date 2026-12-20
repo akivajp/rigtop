@@ -27,6 +27,7 @@
 //! filesystem_full_warning_hours = 24  # full this soon at the last half hour's rate
 //! cpu_warning_celsius = 96    # hottest CPU reading
 //! gpu_warning_celsius = 85
+//! gpu_memory_warning_celsius = 100  # VRAM junction (GeForce: through NvAPI)
 //! drive_warning_celsius = 70  # SMART or NVMe sensor
 //! memory_warning_percent = 90 # memory in use (without cache)
 //! gpu_memory_warning_percent = 0  # VRAM; off: frameworks reserve most of it
@@ -568,6 +569,9 @@ pub struct AlertsConfig {
     pub cpu_warning_celsius: f32,
     /// GPU temperature (°C) for a warning.
     pub gpu_warning_celsius: f32,
+    /// GPU memory (VRAM junction) temperature (°C) for a warning. GDDR6X
+    /// is rated up to about 105 °C and slows down at 110 °C.
+    pub gpu_memory_warning_celsius: f32,
     /// Drive temperature (°C, from SMART or the NVMe sensor) for a warning.
     pub drive_warning_celsius: f32,
     /// Memory in use (%, page cache not counted) for a warning.
@@ -597,6 +601,7 @@ impl Default for AlertsConfig {
             filesystem_full_warning_hours: 24.0,
             cpu_warning_celsius: 96.0,
             gpu_warning_celsius: 85.0,
+            gpu_memory_warning_celsius: 100.0,
             drive_warning_celsius: 70.0,
             memory_warning_percent: 90.0,
             gpu_memory_warning_percent: 0.0,
@@ -652,12 +657,25 @@ impl NetworkConfig {
 }
 
 /// GPU panels and overview cards.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GpuConfig {
     /// How an integrated GPU is shown on a host that also has a discrete
     /// one.
     pub integrated: IntegratedGpu,
+    /// Read the memory and hotspot temperatures of NVIDIA GeForce cards
+    /// through NvAPI (Linux). Its thermal queries are undocumented (but
+    /// read-only); this turns them off should a driver misbehave.
+    pub nvapi: bool,
+}
+
+impl Default for GpuConfig {
+    fn default() -> Self {
+        Self {
+            integrated: IntegratedGpu::default(),
+            nvapi: true,
+        }
+    }
 }
 
 /// How an integrated GPU is shown next to a discrete GPU. A host with only

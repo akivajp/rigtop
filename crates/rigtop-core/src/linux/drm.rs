@@ -105,6 +105,8 @@ impl DrmGpuReader {
             memory_used_bytes: read_u64(&device.join("mem_info_vram_used")),
             memory_total_bytes: read_u64(&device.join("mem_info_vram_total")),
             temperature_c: hwmon.temperature_c,
+            memory_temperature_c: hwmon.labelled_temperature("mem"),
+            hotspot_temperature_c: hwmon.labelled_temperature("junction"),
             // An APU's reading is the whole SoC (see PowerStats::igpu_w),
             // not the GPU's own share.
             power_w: hwmon.power_w.filter(|_| !integrated),
@@ -222,6 +224,8 @@ struct Hwmon {
     clock_mhz: Option<u32>,
     /// amdgpu's `vddnb` rail exists only on APUs.
     is_apu: bool,
+    /// Temperatures with a label (amdgpu: "edge", "junction", "mem"), °C.
+    labelled: Vec<(String, f32)>,
 }
 
 impl Hwmon {
@@ -242,7 +246,22 @@ impl Hwmon {
             fan_percent: read("pwm1").map(|pwm| pwm as f32 * 100.0 / 255.0),
             clock_mhz: read("freq1_input").map(|hz| (hz / 1_000_000) as u32),
             is_apu: read_trimmed(&dir.join("in1_label")).is_some_and(|l| l == "vddnb"),
+            labelled: (1..=8)
+                .filter_map(|n| {
+                    let label = read_trimmed(&dir.join(format!("temp{n}_label")))?;
+                    let millis = read(&format!("temp{n}_input"))?;
+                    Some((label, millis as f32 / 1000.0))
+                })
+                .collect(),
         }
+    }
+
+    /// The temperature labelled `label`, if there is one.
+    fn labelled_temperature(&self, label: &str) -> Option<f32> {
+        self.labelled
+            .iter()
+            .find(|(l, _)| l == label)
+            .map(|&(_, c)| c)
     }
 }
 
@@ -349,6 +368,23 @@ mod tests {
             "300000000\n",
         );
         write(root, &format!("{dgpu}/hwmon/hwmon9/pwm1"), "51\n");
+        // amdgpu's three sensors: edge (the main reading), junction, mem.
+        for (n, label, millis) in [
+            (1, "edge", 60000),
+            (2, "junction", 75000),
+            (3, "mem", 82000),
+        ] {
+            write(
+                root,
+                &format!("{dgpu}/hwmon/hwmon9/temp{n}_label"),
+                &format!("{label}\n"),
+            );
+            write(
+                root,
+                &format!("{dgpu}/hwmon/hwmon9/temp{n}_input"),
+                &format!("{millis}\n"),
+            );
+        }
 
         let gpus = DrmGpuReader::new().read(&roots(root), 1);
         assert_eq!(gpus.len(), 2, "NVIDIA and connectors are skipped");
@@ -369,6 +405,10 @@ mod tests {
         assert_eq!(dgpu.power_w, Some(250.0));
         assert_eq!(dgpu.power_limit_w, Some(300.0));
         assert_eq!(dgpu.fan_percent, Some(20.0));
+        assert_eq!(dgpu.temperature_c, Some(60.0));
+        assert_eq!(dgpu.hotspot_temperature_c, Some(75.0));
+        assert_eq!(dgpu.memory_temperature_c, Some(82.0));
+        assert_eq!(apu.memory_temperature_c, None);
         assert_eq!(
             dgpu.clock_mhz,
             Some(2500),

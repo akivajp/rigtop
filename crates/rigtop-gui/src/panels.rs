@@ -717,6 +717,29 @@ fn gpus(ui: &mut Ui, state: &GuiState) {
             if let Some(t) = gpu.temperature_c {
                 ui.label(colored(format!("{t:.0}°C"), temperature_color(t)));
             }
+            for (label, celsius, hot, hint) in [
+                (
+                    "mem",
+                    gpu.memory_temperature_c,
+                    view::GPU_MEMORY_HOT_CELSIUS,
+                    "Memory (VRAM junction) temperature",
+                ),
+                (
+                    "hot",
+                    gpu.hotspot_temperature_c,
+                    view::GPU_HOTSPOT_HOT_CELSIUS,
+                    "Hotspot: the hottest point on the GPU die",
+                ),
+            ] {
+                if let Some(t) = celsius {
+                    ui.label(dim(label)).on_hover_text(hint);
+                    ui.label(colored(
+                        format!("{t:.0}°C"),
+                        widgets::heat_color(view::heat_ratio(t, hot)),
+                    ))
+                    .on_hover_text(hint);
+                }
+            }
             if let Some(w) = gpu.power_w {
                 let limit = gpu
                     .power_limit_w

@@ -1020,8 +1020,8 @@ pub fn card_gpus(snapshot: &Snapshot, mode: IntegratedGpu) -> impl Iterator<Item
         .filter(move |g| mode == IntegratedGpu::Full || !is_secondary_gpu(snapshot, g))
 }
 
-/// A GPU's name with its power draw, for a card's detail line:
-/// "NVIDIA GeForce RTX 4090 · 52/450W".
+/// A GPU's name with its power draw and memory temperature, for a card's
+/// detail line: "NVIDIA GeForce RTX 4090 · 52/450W · mem 70°C".
 pub fn gpu_detail(gpu: &GpuStats) -> String {
     let mut text = gpu.name.clone();
     match (gpu.power_w, gpu.power_limit_w) {
@@ -1029,7 +1029,24 @@ pub fn gpu_detail(gpu: &GpuStats) -> String {
         (Some(w), None) => text.push_str(&format!(" · {w:.0}W")),
         _ => {}
     }
+    if let Some(t) = gpu.memory_temperature_c {
+        text.push_str(&format!(" · mem {t:.0}°C"));
+    }
     text
+}
+
+/// Temperature (°C) at which a GPU's memory reading is drawn fully hot
+/// (GDDR6X is rated up to about 105 °C).
+pub const GPU_MEMORY_HOT_CELSIUS: f32 = 105.0;
+/// Temperature (°C) at which a GPU's hotspot reading is drawn fully hot
+/// (it runs 10-20 °C above the core reading).
+pub const GPU_HOTSPOT_HOT_CELSIUS: f32 = 100.0;
+/// Temperature (°C) at which a CPU or GPU core reading is drawn fully hot.
+pub const CORE_HOT_CELSIUS: f32 = 85.0;
+
+/// Where a temperature sits between 40 °C (0) and `hot` (1), for colors.
+pub fn heat_ratio(celsius: f32, hot: f32) -> f32 {
+    (celsius - 40.0) / (hot - 40.0)
 }
 
 /// Short notes for a GPU's title line, with how much attention each needs
@@ -1490,6 +1507,15 @@ pub fn alerts_with(snapshot: &Snapshot, limits: &AlertsConfig) -> Vec<Alert> {
             .filter(|t| reached(*t as f64, limits.gpu_warning_celsius as f64))
         {
             add(Severity::Warning, format!("GPU {} at {t:.0}°C", gpu.index));
+        }
+        if let Some(t) = gpu
+            .memory_temperature_c
+            .filter(|t| reached(*t as f64, limits.gpu_memory_warning_celsius as f64))
+        {
+            add(
+                Severity::Warning,
+                format!("GPU {} memory at {t:.0}°C", gpu.index),
+            );
         }
         if let (Some(used), Some(total)) = (gpu.memory_used_bytes, gpu.memory_total_bytes)
             && total > 0
@@ -3091,6 +3117,7 @@ mod tests {
             gpus: vec![GpuStats {
                 index: 0,
                 temperature_c: Some(80.0),
+                memory_temperature_c: Some(96.0),
                 ..Default::default()
             }],
             smart: vec![SmartDevice {
@@ -3145,6 +3172,14 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(texts(&custom), ["GPU 0 at 80°C", "nvme1 at 74°C"]);
+        let memory = AlertsConfig {
+            gpu_memory_warning_celsius: 95.0,
+            ..custom.clone()
+        };
+        assert_eq!(
+            texts(&memory),
+            ["GPU 0 at 80°C", "GPU 0 memory at 96°C", "nvme1 at 74°C"]
+        );
 
         // Hardware slowdowns warn; running at the power limit does not.
         let mut gpu = snapshot.gpus[0].clone();

@@ -25,6 +25,7 @@
 #filesystem_full_warning_hours = 24 # full this soon at the last half hour's rate
 #cpu_warning_celsius = 96           # hottest CPU reading
 #gpu_warning_celsius = 85
+#gpu_memory_warning_celsius = 100   # VRAM junction
 #drive_warning_celsius = 70         # SMART or NVMe sensor
 #memory_warning_percent = 90        # memory in use (without cache)
 #gpu_memory_warning_percent = 0     # VRAM; frameworks reserve most of it
@@ -40,6 +41,7 @@
 
 #[gpu]
 #integrated = "compact"             # an iGPU next to a discrete GPU: "compact" (one line), "hide" or "full"
+#nvapi = true                       # GeForce memory/hotspot temperatures via NvAPI (Linux)
 
 #[sensors]
 # Names for sensor channels, keyed by the channel key rigtop shows, and

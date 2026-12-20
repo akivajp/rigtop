@@ -1101,15 +1101,23 @@ fn draw_gpus(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
             format!("{} ", format::percent(gpu.utilization_percent)),
             percent_color(util),
         ));
+        // The memory temperature takes room from the VRAM meter (down to a
+        // few cells); the hotspot shows only if it still fits.
+        let [memory_temp, hotspot_temp] = extra_gpu_temperatures(gpu);
+        let used_width = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
         if let (Some(used), Some(total)) = (gpu.memory_used_bytes, gpu.memory_total_bytes) {
             let ratio = used as f64 / total.max(1) as f64;
+            let text = Span::raw(format!(" {}/{}", format::bytes(used), format::bytes(total)));
+            let fixed =
+                used_width(&line2) + " vram ".len() + text.width() + used_width(&memory_temp);
+            let cells = (inner.width as usize).saturating_sub(fixed).clamp(4, 10);
             line2.push(dim(" vram "));
-            line2.extend(meter(10, ratio));
-            line2.push(Span::raw(format!(
-                " {}/{}",
-                format::bytes(used),
-                format::bytes(total)
-            )));
+            line2.extend(meter(cells, ratio));
+            line2.push(text);
+        }
+        line2.extend(memory_temp);
+        if used_width(&line2) + used_width(&hotspot_temp) <= inner.width as usize {
+            line2.extend(hotspot_temp);
         }
         frame.render_widget(Paragraph::new(Line::from(line1)), rows);
         frame.render_widget(Paragraph::new(Line::from(line2)), Rect { y: y + 1, ..rows });
@@ -1138,6 +1146,35 @@ fn draw_gpus(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
             },
         );
     }
+}
+
+/// " mem 70°C" and " hot 91°C" (empty without a reading): a GPU's memory
+/// and hotspot temperatures, each colored on its own scale.
+fn extra_gpu_temperatures(gpu: &GpuStats) -> [Vec<Span<'static>>; 2] {
+    [
+        (
+            "mem",
+            gpu.memory_temperature_c,
+            rigtop_core::view::GPU_MEMORY_HOT_CELSIUS,
+        ),
+        (
+            "hot",
+            gpu.hotspot_temperature_c,
+            rigtop_core::view::GPU_HOTSPOT_HOT_CELSIUS,
+        ),
+    ]
+    .map(|(label, celsius, hot)| {
+        let Some(t) = celsius else {
+            return Vec::new();
+        };
+        vec![
+            dim(format!(" {label} ")),
+            colored(
+                format!("{t:.0}°C"),
+                graph::heat_color(rigtop_core::view::heat_ratio(t, hot) as f64),
+            ),
+        ]
+    })
 }
 
 /// One line for an integrated GPU next to a discrete one:

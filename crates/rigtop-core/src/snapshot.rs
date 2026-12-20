@@ -233,6 +233,11 @@ pub struct GpuStats {
     pub memory_total_bytes: Option<u64>,
     /// Core temperature.
     pub temperature_c: Option<f32>,
+    /// Memory (VRAM junction) temperature: NVML on data-center cards,
+    /// NvAPI on GeForce ones, amdgpu's `mem` sensor.
+    pub memory_temperature_c: Option<f32>,
+    /// Hottest spot on the die: NvAPI's hotspot, amdgpu's `junction`.
+    pub hotspot_temperature_c: Option<f32>,
     /// Current board power draw.
     pub power_w: Option<f32>,
     /// Enforced power limit.

@@ -19,6 +19,7 @@ pub mod mdstat;
 pub mod meminfo;
 pub mod mounts;
 pub mod net;
+pub mod nvapi;
 pub mod oom;
 pub mod pressure;
 pub mod procstat;

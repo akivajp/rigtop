@@ -209,7 +209,7 @@ impl LocalSource {
     pub fn with_config(config: &Config) -> Self {
         let mut source = Self {
             system: SystemCollector::new(),
-            nvml: NvmlCollector::new(),
+            nvml: NvmlCollector::with_nvapi(config.gpu.nvapi),
             smart: SmartReader::new(&config.smart.dir),
             last_poll: None,
             watched_pids: Vec::new(),

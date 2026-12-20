@@ -540,6 +540,7 @@ fn apply_config(
         || old.btrfs != config.btrfs
         || old.lhm != config.lhm
         || old.ups != config.ups
+        || old.gpu.nvapi != config.gpu.nvapi
     {
         for host in hosts.iter_mut().filter(|h| h.spec.is_local()) {
             let worker = spawn_worker(&host.spec, config, host.app.interval);

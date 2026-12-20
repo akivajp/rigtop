@@ -405,6 +405,7 @@ filesystem_critical_percent = 97
 filesystem_full_warning_hours = 24  # 直近30分の増え方でこの時間内に満杯になりそうなら警告
 cpu_warning_celsius = 96    # CPU の最も高い温度
 gpu_warning_celsius = 85
+gpu_memory_warning_celsius = 100  # VRAM の温度（GDDR6X は 110°C で速度を落とす）
 drive_warning_celsius = 70  # SMART か NVMe のセンサー
 memory_warning_percent = 90 # 使用中のメモリ（キャッシュと、ZFS の ARC のうち手放せる分を除く）
 gpu_memory_warning_percent = 0  # VRAM。PyTorch や JAX などは先に大半を確保するので既定は無効
@@ -460,6 +461,9 @@ public_ip_interval = "30m"
 # 1行、オーバービューのカードには出さない）、"hide"（出さない）、"full"（全部出す）。
 # 内蔵 GPU しか無いホストでは、常に全部出す。
 integrated = "compact"
+# GeForce の VRAM とホットスポットの温度は NvAPI から読む（NVIDIA が公開して
+# いない読み取り専用の問い合わせ）。false で使わない。
+nvapi = true
 
 [lhm]
 # Windows: LibreHardwareMonitor の Web サーバー（"" で無効）

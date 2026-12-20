@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use nvml_wrapper::Nvml;
 use nvml_wrapper::bitmasks::device::ThrottleReasons;
 use nvml_wrapper::enum_wrappers::device::{Clock, EccCounter, MemoryError, TemperatureSensor};
-use nvml_wrapper::enums::device::UsedGpuMemory;
+use nvml_wrapper::enums::device::{SampleValue, UsedGpuMemory};
+use nvml_wrapper::structs::device::FieldId;
+use nvml_wrapper::sys_exports::field_id::NVML_FI_DEV_MEMORY_TEMP;
 use nvml_wrapper::{Device, struct_wrappers::device::ProcessInfo as NvmlProcessInfo};
 
 use crate::snapshot::{EccErrors, GpuProcess, GpuStats, PcieLink};
@@ -27,19 +29,50 @@ pub struct NvmlCollector {
     process_utilization: bool,
     /// Whether ECC is on, per GPU index (changing it takes a reboot).
     ecc_enabled: HashMap<u32, bool>,
+    /// Whether NVML reports the memory temperature, per GPU index (data
+    /// center cards do, GeForce cards do not).
+    nvml_memory_temp: HashMap<u32, bool>,
+    /// Memory and hotspot temperatures from NvAPI (`None` when turned off
+    /// or unavailable).
+    #[cfg(target_os = "linux")]
+    nvapi: Option<crate::linux::nvapi::NvapiThermals>,
+    /// PCI bus number per GPU index, to find the GPU in NvAPI (`None` when
+    /// two GPUs share the number in different PCI domains).
+    #[cfg(target_os = "linux")]
+    pci_buses: HashMap<u32, Option<u32>>,
 }
 
 impl NvmlCollector {
     /// Initializes NVML. Never fails; check [`NvmlCollector::init_error`] for the reason
-    /// when no GPUs are reported.
+    /// when no GPUs are reported. NvAPI is used for memory and hotspot
+    /// temperatures where available (see [`NvmlCollector::with_nvapi`]).
     pub fn new() -> Self {
+        Self::with_nvapi(true)
+    }
+
+    /// Like [`NvmlCollector::new`], with NvAPI (the undocumented source of
+    /// GeForce memory and hotspot temperatures, Linux only) on or off.
+    pub fn with_nvapi(nvapi: bool) -> Self {
         let (nvml, init_error) = Self::init();
+        // NvAPI is part of the same driver; without NVML there is no
+        // NVIDIA GPU to match its readings to.
+        #[cfg(target_os = "linux")]
+        let nvapi = (nvapi && nvml.is_some())
+            .then(|| crate::linux::nvapi::NvapiThermals::open().ok())
+            .flatten();
+        #[cfg(not(target_os = "linux"))]
+        let _ = nvapi;
         Self {
             nvml,
             init_error,
             last_sample_ts: HashMap::new(),
             process_utilization: true,
             ecc_enabled: HashMap::new(),
+            nvml_memory_temp: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            nvapi,
+            #[cfg(target_os = "linux")]
+            pci_buses: HashMap::new(),
         }
     }
 
@@ -76,6 +109,10 @@ impl NvmlCollector {
             return Vec::new();
         };
         let count = nvml.device_count().unwrap_or(0);
+        #[cfg(target_os = "linux")]
+        if self.nvapi.is_some() && self.pci_buses.len() != count as usize {
+            self.pci_buses = pci_buses(nvml, count);
+        }
         let mut gpus = Vec::with_capacity(count as usize);
         for index in 0..count {
             let Ok(device) = nvml.device_by_index(index) else {
@@ -91,6 +128,21 @@ impl NvmlCollector {
                 collect_device(index, &device, last_ts, self.process_utilization);
             if ecc {
                 stats.ecc = ecc_errors(&device);
+            }
+            let nvml_memory_temp = self.nvml_memory_temp.entry(index).or_insert(true);
+            if *nvml_memory_temp {
+                stats.memory_temperature_c = memory_temperature(&device);
+                // Asked once more only after a restart: unsupported stays
+                // unsupported.
+                *nvml_memory_temp = stats.memory_temperature_c.is_some();
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(nvapi) = &self.nvapi
+                && let Some(bus) = self.pci_buses.get(&index).copied().flatten()
+                && let Some(reading) = nvapi.read(bus)
+            {
+                stats.memory_temperature_c = stats.memory_temperature_c.or(reading.memory_c);
+                stats.hotspot_temperature_c = reading.hotspot_c;
             }
             if let Some(ts) = newest_ts {
                 self.last_sample_ts.insert(index, ts);
@@ -131,6 +183,9 @@ fn collect_device(
             .temperature(TemperatureSensor::Gpu)
             .ok()
             .map(|t| t as f32),
+        // Filled in by the caller (NVML field values or NvAPI).
+        memory_temperature_c: None,
+        hotspot_temperature_c: None,
         // NVML reports milliwatts.
         power_w: device.power_usage().ok().map(|mw| mw as f32 / 1000.0),
         power_limit_w: device
@@ -175,6 +230,48 @@ fn throttle_reasons(reasons: ThrottleReasons) -> Vec<String> {
         names.push("hw slowdown");
     }
     names.into_iter().map(str::to_owned).collect()
+}
+
+/// The memory temperature NVML reports (data-center cards; GeForce cards
+/// answer "not supported" or zero).
+fn memory_temperature(device: &Device<'_>) -> Option<f32> {
+    let samples = device
+        .field_values_for(&[FieldId(NVML_FI_DEV_MEMORY_TEMP)])
+        .ok()?;
+    let celsius = match samples.into_iter().next()?.ok()?.value.ok()? {
+        SampleValue::F64(v) => v as f32,
+        SampleValue::U32(v) => v as f32,
+        SampleValue::U64(v) => v as f32,
+        SampleValue::I64(v) => v as f32,
+    };
+    (celsius > 0.0 && celsius < 255.0).then_some(celsius)
+}
+
+/// PCI bus number per GPU index. A number shared by two GPUs (in different
+/// PCI domains) maps to `None`: NvAPI tells them apart by bus number only.
+#[cfg(target_os = "linux")]
+fn pci_buses(nvml: &Nvml, count: u32) -> HashMap<u32, Option<u32>> {
+    let buses: Vec<(u32, Option<u32>)> = (0..count)
+        .map(|index| {
+            let bus = nvml
+                .device_by_index(index)
+                .and_then(|d| d.pci_info())
+                .ok()
+                .map(|pci| pci.bus);
+            (index, bus)
+        })
+        .collect();
+    buses
+        .iter()
+        .map(|&(index, bus)| {
+            let shared = buses
+                .iter()
+                .filter(|(_, b)| b.is_some() && *b == bus)
+                .count()
+                > 1;
+            (index, bus.filter(|_| !shared))
+        })
+        .collect()
 }
 
 /// ECC errors since the driver loaded.

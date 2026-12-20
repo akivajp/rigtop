@@ -769,6 +769,7 @@ impl RigtopApp {
             || old.btrfs != self.config.btrfs
             || old.lhm != self.config.lhm
             || old.ups != self.config.ups
+            || old.gpu.nvapi != self.config.gpu.nvapi
         {
             for index in 0..self.hosts.len() {
                 if self.hosts[index].spec.is_local() {
