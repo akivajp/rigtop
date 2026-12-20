@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::{AlertsConfig, IntegratedGpu, OverviewProcessColumn};
 use crate::format;
 use crate::snapshot::{
-    CpuStats, GpuStats, NetworkStats, OomKill, PcieLink, Pressure, ProcessInfo, Snapshot, UpsStats,
+    CpuStats, EccErrors, GpuStats, NetworkStats, OomKill, PcieLink, Pressure, ProcessInfo,
+    Snapshot, UpsStats,
 };
 use crate::source::ProcessSignal;
 
@@ -1076,6 +1077,24 @@ pub fn gpu_notes(gpu: &GpuStats) -> Vec<(String, Option<Severity>)> {
     notes
 }
 
+/// The system memory's ECC state for the memory panel's title: "ECC ok",
+/// "ECC 3 corrected" (a warning) or "ECC 1 uncorrected" (critical).
+pub fn memory_ecc_note(ecc: EccErrors) -> (String, Option<Severity>) {
+    if ecc.uncorrected > 0 {
+        (
+            format!("ECC {} uncorrected", ecc.uncorrected),
+            Some(Severity::Critical),
+        )
+    } else if ecc.corrected > 0 {
+        (
+            format!("ECC {} corrected", ecc.corrected),
+            Some(Severity::Warning),
+        )
+    } else {
+        ("ECC ok".to_owned(), None)
+    }
+}
+
 /// A GPU's PCIe link for a tooltip: "PCIe gen 4 x8 (up to gen 4 x16)".
 pub fn pcie_text(link: &PcieLink) -> String {
     let now = format!("PCIe gen {} x{}", link.generation, link.width);
@@ -1480,6 +1499,21 @@ pub fn alerts_with(snapshot: &Snapshot, limits: &AlertsConfig) -> Vec<Alert> {
     let percent = memory.used_bytes as f64 / memory.total_bytes.max(1) as f64 * 100.0;
     if memory.total_bytes > 0 && reached(percent, limits.memory_warning_percent) {
         add(Severity::Warning, format!("memory {percent:.0}% used"));
+    }
+    if let Some(ecc) = memory.ecc {
+        if ecc.uncorrected > 0 {
+            add(
+                Severity::Critical,
+                format!("memory: {} uncorrected ECC errors", ecc.uncorrected),
+            );
+        }
+        let limit = limits.memory_ecc_corrected_warning;
+        if limit > 0 && ecc.corrected >= limit {
+            add(
+                Severity::Warning,
+                format!("memory: {} corrected ECC errors", ecc.corrected),
+            );
+        }
     }
     if let Some(pressure) = &snapshot.pressure {
         let memory = pressure.memory.some_avg60 as f64;
@@ -3097,6 +3131,52 @@ mod tests {
             ..Default::default()
         };
         assert!(texts(&filling(Some(60)), &off).is_empty());
+    }
+
+    #[test]
+    fn memory_ecc_errors_are_alerts() {
+        let mut snapshot = Snapshot::default();
+        let texts = |snapshot: &Snapshot, limits: &AlertsConfig| -> Vec<(String, Severity)> {
+            alerts_with(snapshot, limits)
+                .into_iter()
+                .map(|a| (a.text, a.severity))
+                .collect()
+        };
+        snapshot.memory.ecc = Some(EccErrors::default());
+        assert!(texts(&snapshot, &AlertsConfig::default()).is_empty());
+        assert_eq!(
+            memory_ecc_note(EccErrors::default()),
+            ("ECC ok".to_owned(), None)
+        );
+        snapshot.memory.ecc = Some(EccErrors {
+            corrected: 3,
+            uncorrected: 1,
+        });
+        assert_eq!(
+            texts(&snapshot, &AlertsConfig::default()),
+            [
+                (
+                    "memory: 1 uncorrected ECC errors".to_owned(),
+                    Severity::Critical
+                ),
+                (
+                    "memory: 3 corrected ECC errors".to_owned(),
+                    Severity::Warning
+                ),
+            ]
+        );
+        // Corrected errors under the threshold, or with it off, are not.
+        for limit in [0, 4] {
+            let limits = AlertsConfig {
+                memory_ecc_corrected_warning: limit,
+                ..Default::default()
+            };
+            assert_eq!(texts(&snapshot, &limits).len(), 1);
+        }
+        assert_eq!(
+            memory_ecc_note(snapshot.memory.ecc.unwrap()).1,
+            Some(Severity::Critical)
+        );
     }
 
     #[test]

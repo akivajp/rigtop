@@ -1064,6 +1064,8 @@ fn nas(t: f64) -> Snapshot {
             free_bytes: GIB,
             cached_bytes: Some(5 * GIB),
             zfs_arc_bytes: Some(6 * GIB),
+            // A NAS board with ECC memory.
+            ecc: Some(crate::snapshot::EccErrors::default()),
             ..Default::default()
         },
         disks: (0..4)

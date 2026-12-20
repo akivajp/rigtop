@@ -966,13 +966,20 @@ fn fit_ranked(mut items: Vec<(u8, Vec<Span<'static>>)>, width: usize) -> Line<'s
 
 fn draw_memory(frame: &mut Frame, snapshot: &Snapshot, area: Rect) {
     let memory = &snapshot.memory;
-    let block = panel("mem", MEM_TITLE).title_top(
-        Line::from(dim(format!(
-            " total {} ",
-            format::bytes(memory.total_bytes)
-        )))
-        .right_aligned(),
-    );
+    let mut title = Vec::new();
+    if let Some(ecc) = memory.ecc {
+        let (note, severity) = rigtop_core::view::memory_ecc_note(ecc);
+        title.push(match severity {
+            Some(Severity::Critical) => colored(format!(" {note} "), BAD),
+            Some(Severity::Warning) => colored(format!(" {note} "), WARN),
+            None => dim(format!(" {note} ")),
+        });
+    }
+    title.push(dim(format!(
+        " total {} ",
+        format::bytes(memory.total_bytes)
+    )));
+    let block = panel("mem", MEM_TITLE).title_top(Line::from(title).right_aligned());
     let inner = block.inner(area);
     frame.render_widget(block, area);
 

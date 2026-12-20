@@ -21,6 +21,10 @@ include breaking changes).
   (`--api-key`, `--hf-token=`, `HF_TOKEN=`), passwords in URLs and
   authorization headers. A remote host hides them before sending its
   processes over SSH.
+- ECC errors of the system memory since boot (Linux EDAC), in the memory
+  panel's title ("ECC ok", "ECC 3 corrected"). Uncorrected errors are
+  critical; corrected ones are a warning from
+  `[alerts] memory_ecc_corrected_warning` (1 by default, 0 turns it off).
 
 ## [0.37.0] - 2026-11-28
 

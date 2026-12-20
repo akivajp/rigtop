@@ -397,6 +397,7 @@ gpu_warning_celsius = 85
 gpu_memory_warning_celsius = 100  # VRAM junction (GDDR6X slows down at 110)
 drive_warning_celsius = 70  # SMART or NVMe sensor
 memory_warning_percent = 90 # memory in use (without cache, nor the ZFS ARC it can free)
+memory_ecc_corrected_warning = 1  # corrected ECC errors since boot (Linux EDAC); uncorrected ones are critical
 gpu_memory_warning_percent = 0  # VRAM; off: PyTorch, JAX etc. reserve most of it
 memory_pressure_warning_percent = 10  # time tasks waited for memory, last minute (Linux)
 io_pressure_warning_percent = 30      # time all tasks waited for I/O, last minute (Linux)

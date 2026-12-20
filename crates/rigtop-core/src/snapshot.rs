@@ -173,6 +173,9 @@ pub struct MemoryStats {
     /// would give back is counted in `available_bytes`, not `used_bytes`
     /// (agents before 0.31 count it as used).
     pub zfs_arc_bytes: Option<u64>,
+    /// ECC errors of the memory controllers since boot (Linux EDAC), when
+    /// the memory has ECC.
+    pub ecc: Option<EccErrors>,
 }
 
 /// Pressure stall information: the share of time tasks were stalled
@@ -270,7 +273,7 @@ impl GpuStats {
     }
 }
 
-/// ECC memory error counts of a GPU.
+/// ECC memory error counts (of a GPU, or of the system memory).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EccErrors {

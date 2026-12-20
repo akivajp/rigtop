@@ -126,6 +126,15 @@ pub fn title_extras(ui: &mut Ui, pane: Pane, state: &mut GuiState) {
             let total = snapshot.memory.total_bytes;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(dim(format!("total {}", format::bytes(total))));
+                if let Some(ecc) = snapshot.memory.ecc {
+                    let (note, severity) = view::memory_ecc_note(ecc);
+                    ui.label(match severity {
+                        Some(Severity::Critical) => colored(note, BAD),
+                        Some(Severity::Warning) => colored(note, WARN),
+                        None => dim(note),
+                    })
+                    .on_hover_text("ECC errors of the system memory since boot (EDAC)");
+                }
             });
         }
         Pane::Network => network_title(ui, state),

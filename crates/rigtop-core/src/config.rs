@@ -30,6 +30,7 @@
 //! gpu_memory_warning_celsius = 100  # VRAM junction (GeForce: through NvAPI)
 //! drive_warning_celsius = 70  # SMART or NVMe sensor
 //! memory_warning_percent = 90 # memory in use (without cache)
+//! memory_ecc_corrected_warning = 1  # corrected ECC errors since boot (Linux EDAC)
 //! gpu_memory_warning_percent = 0  # VRAM; off: frameworks reserve most of it
 //! memory_pressure_warning_percent = 10  # time tasks waited for memory (Linux)
 //! io_pressure_warning_percent = 30      # time all tasks waited for I/O (Linux)
@@ -576,6 +577,10 @@ pub struct AlertsConfig {
     pub drive_warning_celsius: f32,
     /// Memory in use (%, page cache not counted) for a warning.
     pub memory_warning_percent: f64,
+    /// Corrected ECC errors of the system memory since boot for a warning
+    /// (a module that keeps needing corrections may be failing).
+    /// Uncorrected errors are always critical.
+    pub memory_ecc_corrected_warning: u64,
     /// GPU memory in use (%) for a warning. Off by default: PyTorch, JAX
     /// and TensorFlow reserve most of the VRAM up front, so a busy GPU
     /// always looks full.
@@ -604,6 +609,7 @@ impl Default for AlertsConfig {
             gpu_memory_warning_celsius: 100.0,
             drive_warning_celsius: 70.0,
             memory_warning_percent: 90.0,
+            memory_ecc_corrected_warning: 1,
             gpu_memory_warning_percent: 0.0,
             memory_pressure_warning_percent: 10.0,
             io_pressure_warning_percent: 30.0,
