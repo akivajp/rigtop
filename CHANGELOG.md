@@ -7,6 +7,8 @@ include breaking changes).
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-21
+
 ### Added
 
 - GPU memory (VRAM junction) and hotspot temperatures, next to the VRAM bar
@@ -898,7 +900,8 @@ First release.
 - Windows support (CPU, memory, processes, network with link speeds, drives,
   NVIDIA GPUs; temperatures, fans and CPU power are not available yet)
 
-[Unreleased]: https://github.com/akivajp/rigtop/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/akivajp/rigtop/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/akivajp/rigtop/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/akivajp/rigtop/compare/v0.36.2...v0.37.0
 [0.36.2]: https://github.com/akivajp/rigtop/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/akivajp/rigtop/compare/v0.36.0...v0.36.1
