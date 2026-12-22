@@ -4,25 +4,25 @@
 class Rigtop < Formula
   desc "System monitor for workstations, laptops and NAS (terminal UI and native GUI)"
   homepage "https://github.com/akivajp/rigtop"
-  version "0.38.0"
+  version "0.39.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     # Release builds exist for Apple Silicon only.
     depends_on arch: :arm64
 
-    url "https://github.com/akivajp/rigtop/releases/download/v0.38.0/rigtop-v0.38.0-aarch64-apple-darwin.tar.gz"
-    sha256 "5848fce77874c471185234011b8ba7dd0ddd45821de3b755d556ba78f83fb8fa"
+    url "https://github.com/akivajp/rigtop/releases/download/v0.39.0/rigtop-v0.39.0-aarch64-apple-darwin.tar.gz"
+    sha256 "28396e7ab35d97e4dda188eba69f4f5dc5cd8766c17d3623287824fb78553cac"
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/akivajp/rigtop/releases/download/v0.38.0/rigtop-v0.38.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "12cd48b3c2f2d4f55f49265e7a21aa733bdd2da9b45be3900e90f1225d2aa20f"
+      url "https://github.com/akivajp/rigtop/releases/download/v0.39.0/rigtop-v0.39.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "96d256cc32261aa8e964820830045e7f4dcfe6a37e4105005275fcb6cc46cb33"
     end
     on_arm do
-      url "https://github.com/akivajp/rigtop/releases/download/v0.38.0/rigtop-v0.38.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "6c5f1b5208309664d887f05205a98958ee72e9f01d5a9d2ff6126c152f78c2c7"
+      url "https://github.com/akivajp/rigtop/releases/download/v0.39.0/rigtop-v0.39.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "034e6e6b5734730d9a3afafa6c14facefe0fb79d4d4c8aab33ab6e84f54d3475"
     end
   end
 
