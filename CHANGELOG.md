@@ -7,6 +7,11 @@ include breaking changes).
 
 ## [Unreleased]
 
+### Security
+
+- Updated serde_json (RUSTSEC-2026-0649, -0650, -0659), which reads what the
+  agents of remote hosts send, and url (RUSTSEC-2026-0592).
+
 ## [0.38.0] - 2026-12-21
 
 ### Added
