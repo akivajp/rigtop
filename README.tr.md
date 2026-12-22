@@ -4,7 +4,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/rigtop.svg)](https://crates.io/crates/rigtop) [![CI](https://github.com/akivajp/rigtop/actions/workflows/ci.yml/badge.svg)](https://github.com/akivajp/rigtop/actions/workflows/ci.yml)
 
-> **Erken geliştirme aşamasında.** TUI ve GUI, Linux ve Windows üzerinde çalışır ve SSH üzerinden birden fazla ana bilgisayarı genel bakış görünümüyle izler.
+> **Aktif geliştirme aşamasında (1.0 öncesi).** TUI ve GUI; Linux, Windows ve macOS (Apple Silicon; bir kullanıcı tarafından test edildi, diğerlerinden daha az denendi) üzerinde çalışır.
 
 İş istasyonları, dizüstü bilgisayarlar ve NAS sistemleri için bir sistem izleyicisi — depolama sağlığını, işlem başına GPU kullanımını ve SSH üzerinden birçok ana bilgisayarı da gösteren bir btop alternatifi. İki ön yüz aynı veri toplama çekirdeğini paylaşır:
 
@@ -24,13 +24,6 @@
 - **Düz SSH üzerinden birden fazla ana bilgisayar**: `rigtop --agent` anlık görüntüleri stdin/stdout üzerinden aktarır, bu nedenle çalıştırılacak bir arka plan servisi veya açılacak bir port yoktur.
 
 ![Bir NAS üzerinde rigtop TUI: yeniden tahsis edilmiş sektörler nedeniyle SMART tarafından işaretlenmiş bir disk, her diskin meşguliyet payı ve istek süresi, bir md RAID5 yeniden senkronizasyonu, son scrub ile bir ZFS mirror, bellek panelinde ZFS okuma önbelleği (ARC) ve güç tüketiminin yanında UPS](docs/images/rigtop-tui-nas.png)
-
-## Yol Haritası
-
-1. ~~Linux'ta toplama çekirdeği ve TUI~~ (v0.1)
-2. ~~Linux'ta yerel GUI~~ (v0.1)
-3. ~~Windows desteği~~ (v0.1; v0.4'ten beri LibreHardwareMonitor üzerinden sıcaklıklar, fanlar ve CPU gücü; v0.11'den beri Apple Silicon üzerinde macOS bir kullanıcı tarafından test edildi)
-4. ~~SSH üzerinden uzaktan izleme~~: tek ana bilgisayar (v0.2), genel bakış ile birden fazla ana bilgisayar (v0.3)
 
 ## Kurulum
 
@@ -138,8 +131,9 @@ Ardından, eğer kurduysanız: `sudo rigtop --uninstall-collector` komutu [SMART
 ## Kullanım
 
 ```sh
-cargo run --release -p rigtop            # terminal UI
-cargo run --release -p rigtop -- --help  # options (--interval-ms, --config, --dump-json)
+rigtop          # terminal UI
+rigtop-gui      # native GUI
+rigtop --help   # options (--interval-ms, --config, --host, --dump-json, ...)
 ```
 
 `--demo` (TUI ve GUI), arayüzü denemek için üç ana bilgisayar adına uydurma veriler gösterir; buradaki ekran görüntüleri bu modu kullanır.
@@ -375,6 +369,20 @@ UPS'i başka bir makineye bağlı olan bir makine (bir NUT istemcisi) bunu orada
 `~/.config/rigtop/config.toml` (Windows'ta `%APPDATA%\rigtop\config.toml`; Microsoft Store kopyası için `%LOCALAPPDATA%\Packages\C2B504BA.rigtop_1raghr5p0ryyw\LocalState\config.toml`). GUI'deki "config…" bunu varsayılan uygulamada açar (`.toml` dosyalarını başka bir şey açmadığında Windows'ta Not Defteri) veya klasörünü gösterir; `rigtop --edit-config` ise `$VISUAL` veya `$EDITOR` içinde açar ve sonrasında kontrol eder; yoksa her ikisi de önce tüm ayarların varsayılan değerleriyle yorum satırı yapıldığı bir dosya oluşturur. Her ayar isteğe bağlıdır. Düzenlemeler rigtop çalışırken bir saniye içinde uygulanır: `[[hosts]]` bölümüne eklenen ana bilgisayarlar bağlanır, kaldırılanların bağlantısı kesilir (diğerleri geçmişini korur) ve widget'lar yeniden başlar. Dosya okunamazsa rigtop bunu bildirir ve mevcut ayarlarını korur.
 
 ```toml
+[sampling]
+# Time between samples of every host ("500ms", "2s", ...). --interval-ms
+# wins over it, and the TUI's `+` and `-` change it until rigtop quits.
+interval = "1s"
+
+[overview]
+# What the host cards show, most important first, and in which columns
+# ("disk", "user" and "command" too).
+sections = ["cpu", "gpu", "memory", "processes", "network", "storage"]
+process_columns = ["cpu", "memory", "gpu", "vram"]
+processes = 10          # processes per card
+include_local = true    # a card for this machine
+alerts_first = false    # true: hosts that need attention first
+
 [sensors]
 # Names for sensor channels, keyed by the channel key rigtop shows.
 labels = { "nct6686:nct6683.2592/fan1" = "CPU fan" }
@@ -485,6 +493,8 @@ rigtop hiçbir telemetri toplamaz. Yalnızca şunlara bağlanır:
 - yalnızca `[network] public_ip` ayarını açarsanız (varsayılan olarak kapalıdır): ana bilgisayarın genel adresini öğrenmek için izlenen her ana bilgisayardan 30 dakikada bir `public_ip_url` (varsayılan olarak api.ipify.org) servisine. Herhangi bir web isteği gibi, bu adresi servise gösterir.
 
 Widget'lar yapılandırdığınız komutları çalıştırır. Uzak bir ana bilgisayardaki rigtop'u güncellemek (siz istediğinizde) o ana bilgisayarın sürümü github.com'dan indirmesini sağlar.
+
+İşlem komut satırları, gizli bilgiler saklanarak gösterilir: adı anahtar, belirteç veya parola gibi olan seçeneklerin ve değişkenlerin değerleri (`--api-key`, `HF_TOKEN=`), URL'lerdeki parolalar ve yetkilendirme başlıkları `[redacted]` olur. İzlenen bir ana bilgisayar, işlemlerini SSH üzerinden göndermeden önce bunları gizler. Bu kesin bir koruma değildir: alışılmadık bir adla verilen gizli bilgi yine de görünür.
 
 ## Lisans
 

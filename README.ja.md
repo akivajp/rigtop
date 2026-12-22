@@ -4,12 +4,12 @@
 
 [![crates.io](https://img.shields.io/crates/v/rigtop.svg)](https://crates.io/crates/rigtop) [![CI](https://github.com/akivajp/rigtop/actions/workflows/ci.yml/badge.svg)](https://github.com/akivajp/rigtop/actions/workflows/ci.yml)
 
-> **開発の初期段階です。** TUI と GUI は Linux と Windows で動き、SSH で複数のホストをオーバービューでまとめて監視できます。
+> **開発中です（1.0 より前）。** TUI と GUI は Linux・Windows・macOS で動きます（macOS は Apple Silicon。利用者による動作確認のみで、ほかの OS ほど試せていません）。
 
-ワークステーション・ノート PC・NAS 向けのシステムモニターです。btop の代わりに使え、ストレージの健康状態、プロセスごとの GPU 使用量、SSH 越しの複数ホストまで見られます。収集部分を共通にして、2つの画面を用意しています。
+ワークステーション・ノート PC・NAS 向けのシステムモニターです。btop の代わりに使え、ストレージの健康状態、プロセスごとの GPU 使用量、SSH でつないだ複数のホストまで見られます。画面は次の2種類で、計測の部分は共通です。
 
 - **`rigtop`** — ターミナル UI（TUI）
-- **`rigtop-gui`** — ネイティブ GUI（WebView 不使用）。btop 風の配置で、各パネルをリサイズできる
+- **`rigtop-gui`** — ネイティブ GUI（WebView 不使用）。btop 風の配置で、各パネルの大きさを変えられる
 
 [English README](README.md) | [Türkçe README](README.tr.md)
 
@@ -17,20 +17,13 @@
 
 ## 目標
 
-- btop と同じ一覧性: CPU（全体・コアごと・温度・クロック）、全 GPU、メモリ、ストレージ、ネットワーク、プロセス一覧（kill / 強制 kill）を1画面に。
-- 既存のモニターが手薄な**ストレージの健康状態**: mdadm の状態と再同期の進み具合、ZFS のプール（raidz・mirror などの構成、ドライブごとの状態と読み書き・チェックサムのエラー回数、直近の scrub、データのエラー）、btrfs の RAID 構成とデバイスごとのエラー回数、NVMe の温度、SMART。ZFS の詳細は `zpool status` から読み取るため、多くの環境で root 権限は不要です。ZFS の読み込みキャッシュ（ARC）はメモリ欄に別行で表示し、解放できる分は使用中ではなく空きメモリに数えるため、ZFS を使うマシンがメモリ不足に見えることはありません。
-- プロセスごとの GPU 使用率と VRAM（NVIDIA は NVML 経由、Linux の AMD・Intel はドライバから自分のプロセスの分。最も忙しいエンジンの値なので、動画の変換ではエンコーダーの使用率が出る）、ディスク I/O、プロセスが動いているコンテナや仮想マシン（Docker・Podman・Kubernetes・LXC・systemd-nspawn・libvirt・Proxmox VE、Linux）。
-- CPU + GPU の消費電力の合計、ファン回転数（各系統に任意の名前を付けられる）、[Network UPS Tools](#upsnetwork-ups-tools) 経由の UPS。
-- **SSH だけで複数ホストを監視**: `rigtop --agent` が標準入出力で計測値を流すので、常駐プロセスもポート開放も不要。
+- btop のように、CPU（全体・コアごと・温度・クロック）、すべての GPU、メモリ、ストレージ、ネットワーク、プロセス一覧（終了・強制終了もできる）を1画面で見られる。
+- ほかのモニターがあまり扱わない**ストレージの健康状態**を見られる: mdadm の状態と再同期の進み具合、ZFS のプール（raidz・mirror などの構成、ドライブごとの状態と読み書き・チェックサムのエラー回数、直近の scrub、データのエラー）、btrfs の RAID 構成とデバイスごとのエラー回数、NVMe の温度、SMART。ZFS の詳細は `zpool status` から読み取るため、多くの環境で root 権限は不要です。ZFS の読み込みキャッシュ（ARC）はメモリ欄に別行で表示し、解放できる分は使用中ではなく空きメモリに数えるため、ZFS を使うマシンがメモリ不足に見えることはありません。
+- プロセスごとに、GPU 使用率と VRAM（NVIDIA は NVML から。Linux の AMD・Intel はドライバから、自分のユーザーのプロセスの分だけ。使用率は最も忙しいエンジンの値なので、動画の変換ではエンコーダーの使用率になる）、ディスク I/O、動いているコンテナや仮想マシンが分かる（Docker・Podman・Kubernetes・LXC・systemd-nspawn・libvirt・Proxmox VE、Linux）。
+- CPU と GPU の消費電力の合計、ファンの回転数（系統ごとに好きな名前を付けられる）、[Network UPS Tools](#upsnetwork-ups-tools) 経由で UPS の状態が分かる。
+- **SSH だけで複数のホストを監視できる**: `rigtop --agent` が標準入出力で計測値を送るので、常駐プロセスもポート開放も要らない。
 
 ![NAS での rigtop の TUI: 代替処理済みセクタで SMART の警告が出たドライブ、ディスクごとの使用率と応答時間、md の RAID5 の再同期、ZFS のミラーと直近の scrub、メモリ欄の ZFS の読み込みキャッシュ（ARC）、消費電力の隣の UPS](docs/images/rigtop-tui-nas.png)
-
-## ロードマップ
-
-1. ~~収集部分と TUI（Linux）~~（v0.1）
-2. ~~ネイティブ GUI（Linux）~~（v0.1）
-3. ~~Windows 対応~~（v0.1。温度・ファン・CPU 電力は v0.4 から LibreHardwareMonitor 経由。macOS は v0.11 から Apple Silicon の実機での確認あり（利用者による））
-4. ~~SSH による遠隔監視~~: ホスト1台（v0.2）、複数ホストのオーバービュー（v0.3）
 
 ## インストール
 
@@ -40,31 +33,31 @@ Linux（x86_64・aarch64、glibc 2.35 以降）と macOS（Apple Silicon）で�
 curl -fsSL https://github.com/akivajp/rigtop/releases/latest/download/install.sh | sh
 ```
 
-最新のリリースから環境に合ったアーカイブを選び、`SHA256SUMS` と照合してからインストールします。オプション（指定バージョン、インストール先の変更、端末 UI のみ）は `sh` の後ろに `-s -- --help` を付けると表示されます。先にスクリプトの中身を確認するなら:
+最新のリリースから環境に合ったアーカイブを選び、`SHA256SUMS` と照合してからインストールします。オプション（バージョンの指定、インストール先の変更、TUI だけのインストール）は `sh` の後ろに `-s -- --help` を付けると表示されます。先にスクリプトの中身を確認する場合:
 
 ```sh
 curl -fsSLO https://github.com/akivajp/rigtop/releases/latest/download/install.sh
 less install.sh && sh install.sh
 ```
 
-Windows 11 では、[Microsoft Store](https://apps.microsoft.com/detail/9n6jmv1qndck) からのインストールがおすすめです。Store アプリからでも、端末から winget でも入れられます（winget の `msstore` ソースから同じパッケージが入ります。ID は `9N6JMV1QNDCK`）。
+Windows 11 では、[Microsoft Store](https://apps.microsoft.com/detail/9n6jmv1qndck) からのインストールがおすすめです。Store アプリからでも、端末で winget を使ってもインストールできます（どちらも同じパッケージです。winget では `msstore` ソースの `9N6JMV1QNDCK`）。
 
 ```powershell
 winget install rigtop
 ```
 
-署名済みなので SmartScreen の警告が出ず、更新も Store 経由で届きます。スタートメニューに rigtop（GUI）が追加され、端末では `rigtop`（端末版）が使えます。Store 版は次の点が異なります。
+署名済みなので SmartScreen の警告が出ず、更新も Store 経由で届きます。スタートメニューに rigtop（GUI）が追加され、端末では `rigtop`（TUI）が使えます。Store 版は次の点が異なります。
 
 - 設定と警告の履歴は、パッケージ専用のフォルダー `%LOCALAPPDATA%\Packages\C2B504BA.rigtop_1raghr5p0ryyw\LocalState` に保存します（GUI の「config…」と `rigtop --edit-config` はここのファイルを開きます）。アンインストールすると一緒に削除されます。
 - 新しいリリースの確認と自己更新は行いません（Store が更新を管理します）。
 - 「set up…」は [LibreHardwareMonitor](#librehardwaremonitor-で温度ファンcpu-の消費電力を表示する) を自動インストールする代わりに、設定手順を案内します（Store アプリはドライバーを伴うほかのソフトをインストールできないため）。
 - `rigtop-gui` コマンドはありません（Store パッケージが持てるコマンドは 1 つです）。GUI はスタートメニューから起動し、`rigtop --demo` などのオプションは `rigtop` で使えます。
 
-Windows では、下の Scoop と zip も使えます（Microsoft Store を無効にしている環境でも使えます）。
+このほか、後述の Scoop と zip でもインストールできます（Microsoft Store を無効にしている環境でも使えます）。
 
-**更新**: rigtop は起動時と1時間ごとに、github.com で新しいリリースが出ていないか確認します（最新リリースの確認のみで、ローカルの情報は送信しません）。新しいバージョンがあると見出しに表示し（TUI は `U`、GUI はボタン。GUI は Linux と macOS でデスクトップ通知も表示）、実行中の rigtop をそのバージョンに置き換えられます。新しいバージョンは再起動後に有効になります（GUI には再起動ボタンがあります）。`cargo install` やパッケージマネージャーでインストールしたものは書き換えず、更新用コマンドを案内します。Windows では rigtop を終了してから `scoop update rigtop` を実行するか、新しい zip で上書きしてください（Microsoft Store 版は Store が更新します）。[設定](#設定)の `[updates]` で、確認間隔を変えたり、確認（`check = false`）や通知（`notify = false`）を無効にしたりできます。
+**更新**: rigtop は起動時と1時間ごとに、github.com で新しいリリースが出ていないか確認します（最新リリースの確認のみで、ローカルの情報は送信しません）。新しいバージョンがあると見出しに表示し（TUI は `U`、GUI はボタン。GUI は Linux と macOS でデスクトップ通知も表示）、実行中の rigtop をそのバージョンに置き換えられます。新しいバージョンは再起動後に有効になります（GUI には再起動ボタンがあります）。`cargo install` やパッケージマネージャーでインストールしたものは書き換えず、更新用コマンドを案内します。Windows では rigtop を終了してから `scoop update rigtop` を実行するか、新しい zip で上書きしてください（Microsoft Store 版は Store が更新します）。[設定](#設定)の `[updates]` で、確認の間隔を変えたり、確認（`check = false`）や通知（`notify = false`）を止めたりできます。
 
-または、[Releases](https://github.com/akivajp/rigtop/releases) ページから環境に合ったアーカイブを取得し、中のバイナリを `PATH` の通った場所に配置してください。
+または、[Releases](https://github.com/akivajp/rigtop/releases) ページから環境に合ったアーカイブを取得し、中のバイナリを `PATH` の通った場所に置いてください。
 
 | アーカイブ | 中身 |
 |---|---|
@@ -80,7 +73,7 @@ Windows では、下の Scoop と zip も使えます（Microsoft Store を無�
 cargo install rigtop rigtop-gui
 ```
 
-Debian と Ubuntu（22.04 以降）向けには、Releases ページに `.deb` パッケージもあります（`amd64` は GUI とメニュー項目付き、`arm64` は端末 UI のみ）。
+Debian と Ubuntu（22.04 以降）向けには、Releases ページに `.deb` パッケージもあります（`amd64` は GUI とメニュー項目付き、`arm64` は TUI のみ）。
 
 ```sh
 sudo apt install ./rigtop_*_amd64.deb
@@ -92,7 +85,7 @@ sudo apt install ./rigtop_*_amd64.deb
 deb-get install rigtop
 ```
 
-Windows では、Microsoft Store（上）のほかに [Scoop](https://scoop.sh) で [akivajp のバケット](https://github.com/akivajp/scoop-bucket) からもインストールできます（スタートメニューに rigtop-gui が登録され、`scoop update rigtop` で更新できます）。Scoop の既定のバケット（main・extras）には無いので、先にバケットを追加してください（追加するまでは `scoop search rigtop` でも見つかりません）。
+Windows では [Scoop](https://scoop.sh) も使えます。[akivajp のバケット](https://github.com/akivajp/scoop-bucket)からインストールします（スタートメニューに rigtop-gui が登録され、`scoop update rigtop` で更新できます）。Scoop の既定のバケット（main・extras）には無いので、先にバケットを追加してください（追加するまでは `scoop search rigtop` でも見つかりません）。
 
 ```powershell
 scoop bucket add akivajp https://github.com/akivajp/scoop-bucket
@@ -114,7 +107,7 @@ git clone https://github.com/akivajp/rigtop.git
 cd rigtop/packaging/aur/rigtop && makepkg -si
 ```
 
-AUR には、有志の方が管理するリリースのバイナリ版 [`rigtop-bin`](https://aur.archlinux.org/packages/rigtop-bin) もあります（端末版のみ）。
+AUR には、リリースのバイナリをそのまま入れる [`rigtop-bin`](https://aur.archlinux.org/packages/rigtop-bin) もあります（有志の方が管理しているパッケージで、TUI のみ）。
 
 ```sh
 yay -S rigtop-bin
@@ -133,16 +126,19 @@ yay -S rigtop-bin
 | PKGBUILD・`rigtop-bin` | `sudo pacman -R rigtop`（または `rigtop-bin`） |
 | アーカイブ | 展開したファイルを削除 |
 
-設定していれば、[SMART の収集](#smart-と-btrfs-の-scrub-結果任意)は `sudo rigtop --uninstall-collector` で、集めたファイルごと削除できます。[CPU 電力](#cpu-の消費電力rapl)の udev ルールは `/etc/udev/rules.d/90-rigtop-rapl.rules` です。設定は `~/.config/rigtop/`（Windows は `%APPDATA%\rigtop\`）に、GUI のウィンドウの配置は `~/.local/share/rigtop/`（macOS は `~/Library/Application Support/rigtop/`、Windows は `%APPDATA%\rigtop\data\`）にあります。Microsoft Store 版はどちらもパッケージのフォルダーの中に置き、アンインストールで Windows が一緒に消します。GUI から LibreHardwareMonitor を入れた場合は `winget uninstall LibreHardwareMonitor.LibreHardwareMonitor` で削除できます。
+次のものは別に残るので、使っていた場合は削除してください。[SMART の収集](#smart-と-btrfs-の-scrub-結果任意)は `sudo rigtop --uninstall-collector` で、集めたファイルごと削除できます。[CPU 電力](#cpu-の消費電力rapl)の udev ルールは `/etc/udev/rules.d/90-rigtop-rapl.rules` です。設定は `~/.config/rigtop/`（Windows は `%APPDATA%\rigtop\`）に、GUI のウィンドウの配置は `~/.local/share/rigtop/`（macOS は `~/Library/Application Support/rigtop/`、Windows は `%APPDATA%\rigtop\data\`）にあります。Microsoft Store 版はどちらもパッケージのフォルダーの中にあり、アンインストールすると一緒に消えます。GUI から LibreHardwareMonitor を入れた場合は `winget uninstall LibreHardwareMonitor.LibreHardwareMonitor` で削除できます。
 
 ## 使い方
 
 ```sh
-cargo run --release -p rigtop            # ターミナル UI
-cargo run --release -p rigtop -- --help  # オプション（--interval-ms、--config、--dump-json）
+rigtop          # TUI
+rigtop-gui      # GUI
+rigtop --help   # オプション（--interval-ms、--config、--host、--dump-json など）
 ```
 
-`--demo`（TUI・GUI 共通）を付けると、代わりに3台分の架空のデータを表示します。操作を試すのに使えます（このページのスクリーンショットもこれで撮っています）。
+リポジトリを clone している場合は `cargo run --release -p rigtop`（または `rigtop-gui`）でも起動できます。オプションは `--` の後ろに付けます。
+
+`--demo`（TUI・GUI 共通）を付けると、実際の計測値の代わりに、架空の3台のデータを表示します。操作を試すのに使えます（このページのスクリーンショットもこれで撮っています）。
 
 | キー | 動作 |
 |---|---|
@@ -151,7 +147,7 @@ cargo run --release -p rigtop -- --help  # オプション（--interval-ms、--c
 | `/` | 名前・コマンド・ユーザー・コンテナ・pid で絞り込む（`Enter` で確定、`Esc` で解除） |
 | `e` | ツリー表示: プロセスを親プロセスの下に階層表示（同じ階層内は現在の並べ替え順。絞り込み中は一致したプロセスの親も表示） |
 | `t` | カーネルスレッドの表示を切り替える |
-| `v` | ホスト画面のパネル表示を切り替える: `m` メモリ、`g` GPU、`s` ストレージ、`n` ネットワーク、`p` プロセス（`[tui] hidden_panels` に保存）、`w` ウィジェット列。残ったパネルが空いた領域を使う |
+| `v` | ホスト画面のパネル表示を切り替える: `m` メモリ、`g` GPU、`s` ストレージ、`n` ネットワーク、`p` プロセス（`[tui] hidden_panels` に保存）、`w` ウィジェット列。空いた場所には残りのパネルが広がる |
 | `Enter` | 選んだプロセスの詳細: 親プロセス、ユーザー、コンテナ、開始時刻、使用量、コマンドライン全体（`Enter` か `Esc` で閉じる） |
 | `x` | 選んだプロセスが終わったら知らせる（学習ジョブなど）: 警告の履歴（`a`）・ステータス行・端末のベル。遠隔ホストには rigtop 0.19 以降が必要 |
 | `k` / `K` | 選んだプロセスに SIGTERM / SIGKILL を送る（送る前に確認する） |
@@ -160,11 +156,11 @@ cargo run --release -p rigtop -- --help  # オプション（--interval-ms、--c
 | `]` / `[` | 選んだプロセスの優先度を nice 値で 5 下げる / 上げる（上げるには root が必要。Linux・macOS。遠隔ホストには rigtop 0.22 以降が必要） |
 | `n` | 表示するネットワークインターフェースを切り替える |
 | `i` | インターフェースのアドレス（`[network] public_ip` を有効にしたときはグローバル IP も）の表示を切り替える。スクリーンショットを撮る前など |
-| `+` / `-` | 更新間隔を長く / 短くする |
+| `+` / `-` | 更新間隔を長く / 短くする（終了するまで。ふだんの間隔は[設定](#設定)の `[sampling] interval` で決める） |
 | `U` | 見出しに新しいリリースが出ているとき、ローカルの rigtop をそのバージョンに更新する（実行前に確認。再起動後に有効） |
 | `u` | 遠隔ホストの rigtop が手元より古いとき、手元と同じバージョンに更新する（実行前に確認） |
 | `a` | 警告: 全ホストの現在の警告と、発生・解消の履歴（再起動後も保持）。`↑` `↓` で現在の警告を選び、`z` を押すたびに 1時間 → 1日 → 解消まで → 解除 の順でスヌーズを切り替え。`PgUp` `PgDn` で履歴をスクロール、`a` か `Esc` で閉じる。未読の新しい警告数はタブバー、またはホスト1台時は CPU 欄の見出しに表示 |
-| `g` | グラフの時間幅: 幅に合わせる（1点 1サンプル）か、直近の 1・5・15 分・1・6・24 時間（1時間を超える分は1分ごとの平均から） |
+| `g` | グラフの時間幅: 画面の幅に合わせる（1点が1回の計測）か、直近の 1分・5分・15分・1時間・6時間・24時間（1時間を超える分は1分ごとの平均） |
 | `?` / `F1` | 今の画面で使えるキーの一覧（どのキーでも閉じる） |
 | `q` | 終了 |
 | マウス | プロセスをクリックで選択、列の見出しをクリックで並べ替え（もう一度で逆順）、ホイールでスクロール |
@@ -173,26 +169,22 @@ cargo run --release -p rigtop -- --help  # オプション（--interval-ms、--c
 
 ### GUI
 
-![rigtop-gui: 同じパネル構成のネイティブウィンドウ。滑らかなグラフとバーで、パネルはリサイズ・並べ替えできる。プロセスはツリー表示で、コンテナ列に libvirt の仮想マシン、ネットワークにインターフェースのアドレス](docs/images/rigtop-gui.png)
+![rigtop-gui: 同じパネル構成のネイティブウィンドウ。滑らかなグラフとバーで、パネルの大きさと並びを変えられる。プロセスはツリー表示で、コンテナ列に libvirt の仮想マシン、ネットワークにインターフェースのアドレス](docs/images/rigtop-gui.png)
 
-```sh
-cargo run --release -p rigtop-gui            # オプションは TUI と同じ（--interval-ms、--config）
-```
+パネルの境界をドラッグすると大きさが、パネルの見出しをドラッグすると並びが変わります。プロセス表では次の操作に対応しています。
 
-パネルの境界をドラッグしてリサイズ、パネルの見出しをドラッグして並べ替えができます。プロセス表では次の操作に対応しています。
-
-- 列見出しのクリックで並べ替え、「tree」でツリー表示、「containers」でコンテナごとの使用量（クリックでそのコンテナのプロセスに絞り込み）を切り替え
-- ダブルクリック（または右クリック →「Details…」）で詳細表示、右クリックメニューから一時停止・再開、優先度変更、終了・強制終了（一時停止と終了は実行前に確認）を実行
-- 「Notify when it exits」でプロセス終了時にデスクトップ通知と警告履歴へ記録（遠隔ホストは rigtop 0.19 以降が必要）
+- 列の見出しをクリックすると並べ替えます。「tree」でツリー表示、「containers」でコンテナごとの使用量を出します（コンテナ名をクリックすると、そのプロセスだけに絞り込みます）
+- ダブルクリック（または右クリック →「Details…」）で詳細を表示します。右クリックのメニューからは、一時停止・再開、優先度の変更、終了・強制終了ができます（一時停止と終了は実行前に確認します）
+- 右クリック →「Notify when it exits」を選ぶと、そのプロセスが終わったときにデスクトップ通知を出し、警告の履歴に残します（遠隔ホストには rigtop 0.19 以降が必要）
 - ネットワーク欄では、表示するインターフェースを一覧から選べます
 
 文字の大きさは Ctrl + マウスホイール、Ctrl + `+` / `-` / `0`、または CPU パネル見出しの `A-` / `A+` ボタンで調整できます。拡大率、パネル配置、プロセス一覧の並べ替え・ツリー表示・各チェックボックスの状態は次回起動時に復元されます（プロセス一覧の設定は全ホスト共通）。
 
-同じくパネル見出しの「panels…」で各パネルの表示を切り替えられ（非表示にした分の領域は他パネルが埋めます）、「reset layout」で初期配置に戻せます。「graph」ボタンではグラフの時間幅（幅に合わせる・直近の 1・5・15 分・1・6・24 時間）を切り替えられ、これも次回起動時に引き継がれます。
+同じ見出しの「panels…」で各パネルの表示を切り替えられます（隠したパネルの場所には、ほかのパネルが広がります）。「reset layout」で最初の配置に戻ります。「graph」ボタンではグラフの時間幅（画面の幅に合わせる、または直近の 1分・5分・15分・1時間・6時間・24時間）を切り替えられ、これも次回の起動時に引き継がれます。
 
-「alerts…」では全ホストの現在の警告をスヌーズボタン（1時間・1日・解消まで）付きで一覧でき、下部に発生・解消の履歴を時刻付きで表示します（`~/.local/state/rigtop/` に保存され再起動後も保持）。未確認の警告があると、件数を該当の色で表示します。スヌーズした警告は状態インジケーター・カード・通知から外れ、TUI と `rigtop --watch` にも共有されます（期限到来時に継続していれば再通知）。CPU コア下の「sensors…」（またはセンサー名のクリック）からは全温度・ファンを一覧するウィンドウが開き、表示名や非表示を[設定](#設定)ファイルの `[sensors]` に保存できます。
+「alerts…」には、全ホストの今の警告がスヌーズのボタン（1時間・1日・解消するまで）付きで並び、その下に発生と解消の履歴が時刻付きで出ます（`~/.local/state/rigtop/` に保存するので、再起動しても残ります）。まだ見ていない警告があると、ボタンに件数が重大度の色で付きます。スヌーズした警告は、状態の点・カード・通知に出なくなります。TUI と `rigtop --watch` でも同じ扱いになり、期限が来ても続いていれば、あらためて知らせます。CPU コア下の「sensors…」（またはセンサー名のクリック）からは全温度・ファンを一覧するウィンドウが開き、表示名や非表示を[設定](#設定)ファイルの `[sensors]` に保存できます。
 
-いずれかのホストに新しい警告（ドライブのエラー、RAID のデバイス欠落、SMART 異常、残り容量の少ないファイルシステム、失敗した systemd サービス）が出ると、GUI はデスクトップ通知を出します（最小化中も有効。Linux と macOS のみで Windows は未対応）。起動時から出ている警告は通知しません。[設定](#設定)の `[notifications] level` で `"critical"`（既定）、`"warning"`（RAID の再同期・容量逼迫・CPU/GPU/ドライブ高温も含む）、`"off"` を選べ、しきい値は `[alerts]` で変更できます。`rigtop-gui --test-notification` で通知の見本を確認できます。
+いずれかのホストに新しい警告（ドライブのエラー、RAID のデバイス欠落、SMART 異常、残り容量の少ないファイルシステム、失敗した systemd サービス）が出ると、GUI はデスクトップ通知を出します（最小化していても出ます。Linux と macOS のみで、Windows は未対応です）。起動時から出ている警告は通知しません。[設定](#設定)の `[notifications] level` で `"critical"`（既定）、`"warning"`（RAID の再同期、残り容量の減少、CPU・GPU・ドライブの高温も含む）、`"off"` を選べ、しきい値は `[alerts]` で変更できます。`rigtop-gui --test-notification` で通知の見本を確認できます。
 
 ## ウィジェット
 
@@ -220,7 +212,7 @@ timeout_secs = 10            # 既定 10
 ]}
 ```
 
-`gauge` は割合（0〜1）でバーとして描きます（長さに沿って緑から赤へ。残量のように満タンが良いものは `"gauge_style": "level"` で行の色1色）。`level` は `normal`・`dim`・`ok`・`warn`・`bad` のいずれかで、値（見出しなら見出し）の色です。`label_level` はラベルの色です（省略すると灰色）。`"separator": true` の行は区切り線になります。`hint` はその行の補足で、GUI でポインターを載せると表示されます。実行に失敗したときは、前回の内容を残したまま、コマンドの stderr の最後の行を表示します。
+`gauge` は割合（0〜1）で、バーとして描きます。バーは右へ行くほど緑から赤に変わります。残量のように多いほうが良いものは、`"gauge_style": "level"` を付けると行の色だけで描きます。`level` は `normal`・`dim`・`ok`・`warn`・`bad` のいずれかで、値（見出しなら見出し）の色です。`label_level` はラベルの色です（省略すると灰色）。`"separator": true` の行は区切り線になります。`hint` はその行の補足で、GUI でポインターを載せると表示されます。実行に失敗したときは、前回の内容を残したまま、コマンドの stderr の最後の行を表示します。
 
 例: [`contrib/widgets/claude-code/`](contrib/widgets/claude-code/) は、Claude Code の利用枠・稼働中のセッション・サブエージェントを表示します。
 
@@ -250,24 +242,24 @@ rigtop-gui --host hermon        # GUI: コマンドラインのホストも追�
 
 GUI では **hosts…**（タブの並び、またはローカルマシンのみを表示しているときは CPU パネルの見出し）から、ホストの追加・編集・削除と接続テストができます。変更は設定ファイルの `[[hosts]]` に書き込まれるので、TUI にも反映されます。ファイルのそれ以外の部分はそのまま残ります。
 
-ホストが2台以上あると、全ホストを並べた**オーバービュー**から始まります。各ホスト（ローカルマシンを含む）の詳細表示はタブで切り替えます。各カードには要注意の項目（ストレージのエラー、SMART 異常、RAID の劣化、空き容量の少ないファイルシステム、高温の CPU・GPU・ドライブ）を先頭に出し、続けて CPU・GPU・メモリ・プロセス上位・ネットワーク・ストレージをカードに収まる分だけ表示します。さらに余白があれば詳細（CPU 名・GPU 名・ディスク I/O）、次に CPU と通信量のグラフを表示し、横に並んだカード同士は各欄の開始位置を揃えます。
+ホストが2台以上あると、全ホストを並べた**オーバービュー**から始まります。各ホスト（ローカルマシンを含む）の詳細表示はタブで切り替えます。各カードには要注意の項目（ストレージのエラー、SMART 異常、RAID の縮退、空き容量の少ないファイルシステム、高温の CPU・GPU・ドライブ）を先頭に出し、続けて CPU・GPU・メモリ・プロセス上位・ネットワーク・ストレージをカードに収まる分だけ表示します。さらに余白があれば詳細（CPU 名・GPU 名・ディスク I/O）、次に CPU と通信量のグラフを表示し、横に並んだカード同士は各欄の開始位置を揃えます。
 
 プロセス一覧はカード幅いっぱいの表で、プログラム名の右に CPU・メモリと、GPU のあるホストでは GPU 使用率・VRAM を表示します。列は `[overview] process_columns` で選べ（`"cpu"`・`"memory"`・`"gpu"`・`"vram"` のほか `"disk"`・`"user"`・`"command"`）、カード幅に入る分だけ表示します。セクション順は `[overview] sections`（全体）、ホストごとの `sections`、GUI カードの「sections」メニューで変えられます。ローカルマシンのカードを表示するかどうかは `[overview] include_local`（GUI はチェックボックス、TUI は `l` キー）で切り替えます。カードは設定順に並びますが、`[overview] alerts_first = true`（GUI は「alerts first」）にすると要注意ホストを先頭へ並べます（接続不可または critical の警告があるホスト、次に warning のあるホスト。それ以外は元の順番のまま）。TUI では `Tab` と `0`〜`9` でオーバービューと各ホストを切り替えます。
 
 ![rigtop-gui で3台を並べたオーバービュー: GPU 2枚で学習中のワークステーション、バッテリー駆動のノート PC、代替処理済みセクタのあるドライブで赤く表示され、RAID の再同期・容量の逼迫・ZFS のプールも出ている、UPS につないだ NAS。右には時計と Claude Code のウィジェット](docs/images/rigtop-gui-overview.png)
 
-rigtop は OS の `ssh`（Windows では標準の OpenSSH クライアント）で、各ホストの `rigtop --agent` を起動します。`~/.ssh/config`・鍵・`ProxyJump` はいつもどおり使えます。常駐プロセスもポート開放も不要で、エージェントは接続が切れると終了し、rigtop は自動で再接続します。つながらない間は、そのホストのカード・タブ・見出しに、どれくらいの間・いつから途切れているかを出します（`offline for 5m (since 14:03)`）。詳細表示していないホストからは、プロセスの上位だけを受け取ります。
+rigtop は OS の `ssh`（Windows では標準の OpenSSH クライアント）で、各ホストの `rigtop --agent` を起動します。`~/.ssh/config`・鍵・`ProxyJump` はいつもどおり使えます。常駐プロセスもポート開放も不要で、エージェントは接続が切れると終了し、rigtop は自動で再接続します。つながらない間は、そのホストのカード・タブ・見出しに、途切れてからの時間と、途切れた時刻を表示します（`offline for 5m (since 14:03)`）。詳細表示していないホストからは、プロセスの上位だけを受け取ります。
 
 - パスワードを聞かれない認証（鍵や ssh-agent）が必要です。ホスト鍵も登録済みである必要があるので、先に一度 `ssh <ホスト>` で接続してください。
 - 非対話の SSH セッション（`ssh ホスト コマンド`）では、`~/.local/bin`（インストールスクリプトの配置先）や `~/.cargo/bin` に `PATH` が通っていないことがよくあります（zsh は `~/.zshenv` しか読まず、bash は多くの場合何も読みません）。そこで `rigtop` が見つからなければ、rigtop が自動で `~/.local/bin/rigtop --agent`、次に `~/.cargo/bin/rigtop --agent` を試します。それ以外の場所に置いた場合は、ホストの `command`（`--host` なら `--remote-command`）でコマンドを指定してください。
 - Windows のホストには、OpenSSH サーバー（設定 → システム → オプション機能）が要ります。既定のシェルは cmd.exe のままにしてください（変えていなければ cmd.exe です）。Windows は SSH のセッションにシステムの `PATH` しか渡さず、Microsoft Store や Scoop が rigtop を置くユーザーの `PATH` は入りません。そこで `rigtop` が見つからなければ、rigtop が自動で Store 版（`%LOCALAPPDATA%\Microsoft\WindowsApps\rigtop.exe`）、次に Scoop 版（`%USERPROFILE%\scoop\shims\rigtop.exe`）を試します。Store 版は、その PC に誰もサインインしていなくても応答します。
 - 遠隔のプロセスの終了は、SSH でログインしたユーザーの権限で行われます。
-- 遠隔ホストの見出しには、通信の往復時間を出します（`12ms`。5秒ごとに測り、500ms 以上は黄）。回線が遅いのか、ホストが重いのかの見分けに使えます。ホスト側に rigtop 0.23 以降が必要です。
-- 手元と異なるバージョンの rigtop がインストールされているホストは、見出しにそのバージョンを出します（`agent 0.8.2`）。新しい項目は、そのホストの rigtop を更新すると表示されます。手元より古い場合は、TUI の `u` か GUI でその表示をクリックすると、手元と同じバージョンに更新できます（TUI のオーバービューでの `u`、または GUI のタブ行の「update agents (N)…」で該当ホストをまとめて更新）。確認後、SSH 経由でリリースのインストールスクリプトを実行してエージェントの rigtop を置き換え、再接続します（`curl` か `wget` のある Linux・macOS ホスト向け）。`cargo install` やパッケージマネージャーでインストールしたものは書き換えず、更新コマンドを案内します。Windows のホストは、Microsoft Store か Scoop で更新してください。
+- 遠隔ホストの見出しには、通信の往復時間を表示します（`12ms`。5秒ごとに測り、500ms 以上は黄色）。回線が遅いのか、ホストが重いのかの見分けに使えます。ホスト側に rigtop 0.23 以降が必要です。
+- 手元と異なるバージョンの rigtop がインストールされているホストは、見出しにそのバージョンを表示します（`agent 0.8.2`）。新しい項目は、そのホストの rigtop を更新すると表示されます。手元より古い場合は、TUI の `u` か GUI でその表示をクリックすると、手元と同じバージョンに更新できます（TUI のオーバービューでの `u`、または GUI のタブ行の「update agents (N)…」で該当ホストをまとめて更新）。確認後、SSH 経由でリリースのインストールスクリプトを実行してエージェントの rigtop を置き換え、再接続します（`curl` か `wget` のある Linux・macOS ホスト向け）。`cargo install` やパッケージマネージャーでインストールしたものは書き換えず、更新コマンドを案内します。Windows のホストは、Microsoft Store か Scoop で更新してください。
 
 ## 画面なしでの警告の通知（`rigtop --watch`）
 
-`rigtop --watch` は、ローカルマシンと設定したホストを画面なしで監視し、警告の発生・解消時に指定コマンドを実行します。RAID の劣化、ドライブの異常、停電、ホストの停止を、rigtop を開いていないときにも知ることができます。警告の内容は環境変数でコマンドに渡します（`RIGTOP_HOST`、`RIGTOP_SEVERITY`、`RIGTOP_CHANGE` = `raised` / `cleared`、`RIGTOP_ALERT`、`[critical] nas: md0 (raid1) degraded` のような `RIGTOP_MESSAGE`）。[ntfy](https://ntfy.sh)・チャットの Webhook・メールなどに送れます。
+`rigtop --watch` は、ローカルマシンと設定したホストを画面なしで監視し、警告が出たときと消えたときに、指定したコマンドを実行します。RAID の縮退、ドライブの異常、停電、ホストの停止に、rigtop を開いていなくても気づけます。警告の内容は環境変数でコマンドに渡します（`RIGTOP_HOST`、`RIGTOP_SEVERITY`、`RIGTOP_CHANGE` = `raised` / `cleared`、`RIGTOP_ALERT`、`[critical] nas: md0 (raid1) degraded` のような `RIGTOP_MESSAGE`）。[ntfy](https://ntfy.sh)・チャットの Webhook・メールなどに送れます。
 
 ```toml
 [watch]
@@ -277,9 +269,9 @@ offline_after = "3m"   # この時間つながらないホストを critical の
 processes = ["train.py", "rsync"]  # これらが終わったときにも知らせる（全ホスト）
 ```
 
-`processes` には、終わったら知らせてほしいプログラムを、名前かコマンドラインに含まれるファイル名で書きます（`python3 jobs/train.py` なら `train.py`）。見つかったものは `zefat: watching train.py (pid 1234)` と出力し、終了（`train.py (pid 1234) exited after 3h12m`、`RIGTOP_CHANGE` = `notice`）は `level` に関係なくコマンドを実行します。遠隔のホストには rigtop 0.21 以降が必要です。
+`processes` には、終わったら知らせてほしいプログラムを、名前かコマンドラインに含まれるファイル名で書きます（`python3 jobs/train.py` なら `train.py`）。該当するプロセスを見つけると `zefat: watching train.py (pid 1234)` と出力し、終わると `level` に関係なくコマンドを実行します（`train.py (pid 1234) exited after 3h12m`、`RIGTOP_CHANGE` = `notice`）。遠隔のホストには rigtop 0.21 以降が必要です。
 
-`rigtop --test-alert` で、見本の警告でコマンドを1回実行できます。変化は日時付きで標準出力に出し、専用の警告の履歴に残すので、再起動しても同じ警告は送り直しません。監視を始めた時点で出ている警告は送ります。systemd のユーザーサービスとして動かし続けるには:
+`rigtop --test-alert` で、見本の警告でコマンドを1回実行できます。変化は日時付きで標準出力に出します。`--watch` 専用の履歴にも残すので、再起動しても同じ警告は送り直しません。監視を始めた時点で既に出ている警告は送ります。systemd のユーザーサービスとして動かし続けるには:
 
 ```ini
 # ~/.config/systemd/user/rigtop-watch.service
@@ -301,19 +293,19 @@ journalctl --user -u rigtop-watch -f      # 検知した内容と送った内容
 
 ## Linux
 
-ほとんどの項目は、追加のソフトも特別な権限も無しで表示できます（CPU、メモリ、プロセス、温度とファン（hwmon）、ネットワーク、ディスク、btrfs と md の RAID、ノート PC のバッテリー）。次の項目だけ、パッケージか権限が必要です。
+ほとんどの項目は、追加のソフトも特別な権限もなしで表示できます（CPU、メモリ、プロセス、温度とファン（hwmon）、ネットワーク、ディスク、btrfs と md の RAID、ノート PC のバッテリー）。次の項目だけ、パッケージか権限が必要です。
 
 | 項目 | 必要なもの | Debian / Ubuntu | Arch / CachyOS |
 |---|---|---|---|
 | NVIDIA の GPU | ドライバの NVML ライブラリ | NVIDIA のドライバに含まれる | `nvidia-utils` |
-| AMD / Intel の GPU | 不要（sysfs から読む。プロセスごとの使用量はドライバの fdinfo から、自分のユーザーのプロセスの分）。Intel の全体の使用率は特権が無いと取れない | | |
+| AMD / Intel の GPU | 不要（sysfs から読む。プロセスごとの使用量はドライバの fdinfo から、自分のユーザーのプロセスの分）。Intel の全体の使用率は root 権限が無いと取れない | | |
 | Wi-Fi の信号強度と速度 | `iw` | `sudo apt install iw` | `sudo pacman -S iw` |
 | SMART | `smartmontools` とタイマー（[下記](#smart-と-btrfs-の-scrub-結果任意)） | `sudo apt install smartmontools` | `sudo pacman -S smartmontools` |
 | CPU の消費電力 | RAPL の読み取り権限（下記） | | |
 
 ### CPU の消費電力（RAPL）
 
-Linux 5.10 以降、CPU のエネルギー計（`/sys/class/powercap/intel-rapl:*/energy_uj`。AMD でもこの名前）は root しか読めません。細かい消費電力の変化から秘密の情報を推測される恐れがあるためです（[PLATYPUS](https://platypusattack.com/)、CVE-2020-8694）。udev のルールで管理者グループに読み取りを許可できます。`ADMIN_GROUP` は Debian/Ubuntu なら `sudo`、Arch なら `wheel` に置き換えてください。
+Linux 5.10 以降、CPU の消費エネルギーのカウンター（`/sys/class/powercap/intel-rapl:*/energy_uj`。AMD でもこの名前）は root しか読めません。消費電力の細かい変化から、処理中の秘密の情報を推測される恐れがあるためです（[PLATYPUS](https://platypusattack.com/)、CVE-2020-8694）。udev のルールで管理者グループに読み取りを許可できます。`ADMIN_GROUP` は Debian/Ubuntu なら `sudo`、Arch なら `wheel` に置き換えてください。
 
 ```sh
 echo 'SUBSYSTEM=="powercap", KERNEL=="intel-rapl:*", RUN+="/usr/bin/chgrp ADMIN_GROUP /sys%p/energy_uj", RUN+="/usr/bin/chmod g+r /sys%p/energy_uj"' \
@@ -329,19 +321,19 @@ sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=powercap
 
 Linux との違い:
 
-- CPU 使用率、メモリ、プロセス、ネットワーク（リンク速度を含む）、ドライブの容量とドライブごとの I/O、NVIDIA の GPU（ドライバ付属の `nvml.dll` 経由）は、追加のソフト無しで表示できます。
-- 温度・ファン・CPU の消費電力・ドライブの健康状態（摩耗・予備領域・温度）は、Windows が標準で持たないハードウェアのドライバが必要です。[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) が動いていればそこから読み取ります（下記）。動いていなければ Windows 自身が出す値だけを表示するので、多くの環境では何も出ません。ドライブはディスクの管理と同じ番号で `disk0`、`disk1`… と表示します。
+- CPU 使用率、メモリ、プロセス、ネットワーク（リンク速度を含む）、ドライブの容量とドライブごとの I/O、NVIDIA の GPU（ドライバ付属の `nvml.dll` 経由）は、追加のソフトなしで表示できます。
+- 温度・ファン・CPU の消費電力・ドライブの健康状態（摩耗・予備領域・温度）は、Windows に標準で入っていないハードウェア用のドライバが必要です。[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) が動いていればそこから読み取ります（下記）。動いていなければ Windows 自身が出す値だけを表示するので、多くの環境では何も出ません。ドライブはディスクの管理と同じ番号で `disk0`、`disk1`… と表示します。
 - ロードアベレージとディスクの使用率（busy %）はありません。
-- Arm 版 Windows（Microsoft Store・Scoop・`aarch64-pc-windows-msvc` の zip にネイティブのビルドがあります）: GitHub の Arm のランナーでビルドとテストをしただけで、実機ではまだ確かめていません。Arm の PC の GPU は表示されません（GPU の値は NVIDIA のライブラリから読むため）。LibreHardwareMonitor が Arm のプロセッサーから読めるセンサーも少ない可能性があります。
+- Arm 版 Windows（Microsoft Store・Scoop・`aarch64-pc-windows-msvc` の zip にネイティブのビルドがあります）: GitHub の Arm のランナーでビルドとテストをしていますが、実機での動作は未確認です。Arm の PC の GPU は表示されません（GPU の値は NVIDIA のライブラリから読むため）。LibreHardwareMonitor が Arm のプロセッサーから読めるセンサーも少ない可能性があります。
 - Windows にはシグナルがありません。「強制終了」（`K`）はプロセスを即座に終了し、「終了」（`k`）はタスクマネージャーの「タスクの終了」と同じくプロセスのウィンドウに閉じる要求を送ります。ウィンドウの無いプロセス（コンソールのプログラムやサービス）では、その旨を表示します。
 
 ![Windows の rigtop-gui: LibreHardwareMonitor 経由の CPU 温度・ファン・CPU 消費電力、NVIDIA の GPU、ドライブ、ネットワーク](docs/images/rigtop-gui-windows.png)
 
 ### LibreHardwareMonitor で温度・ファン・CPU の消費電力を表示する
 
-`rigtop-gui` では、CPU パネルの案内の横にある **set up…** が下の手順 1〜3 を代行します。必要なら winget で LibreHardwareMonitor を導入し、Web サーバーをこの PC からだけ接続できる形（127.0.0.1）で有効にして起動します（Microsoft Store 版は、代わりにこの手順を表示します）。手作業で行う場合:
+`rigtop-gui` では、CPU パネルの案内の横にある **set up…** が下の手順 1〜3 を代行します。必要なら winget で LibreHardwareMonitor をインストールし、Web サーバーをこの PC からだけ接続できる形（127.0.0.1）で有効にして起動します（Microsoft Store 版は、代わりにこの手順を表示します）。手作業で行う場合:
 
-1. CPU のセンサーに要る PawnIO ドライバと一緒に導入します（ドライバの導入で管理者の承認を求められます）。
+1. CPU のセンサーに必要な PawnIO ドライバと一緒にインストールします（ドライバのインストールで管理者の承認を求められます）。
    ```powershell
    winget install LibreHardwareMonitor.LibreHardwareMonitor
    ```
@@ -350,7 +342,7 @@ Linux との違い:
 3. **Options → Remote Web Server → Run** を有効にします（ポート 8085）。rigtop は `http://127.0.0.1:8085/data.json` を読み、10秒以内に値を表示し始めます。それまでは CPU パネルに案内が出ます。
 4. 必要なら **Options → Run On Windows Startup** と **Start Minimized** も有効にします。
 
-Web サーバーは認証無しにしてください。Windows ファイアウォールで塞がない限り、このポートには他のマシンからも接続できます。アドレスやポートを変えた場合は[設定](#設定)の `[lhm] url` で指定し、`url = ""` で読み取りを止められます。NVIDIA の GPU は LibreHardwareMonitor ではなく、従来どおりドライバから読みます。
+Web サーバーの認証は無効のままにしてください。Windows ファイアウォールで塞がない限り、このポートには他のマシンからも接続できます。アドレスやポートを変えた場合は[設定](#設定)の `[lhm] url` で指定し、`url = ""` で読み取りを止められます。NVIDIA の GPU は LibreHardwareMonitor ではなく、従来どおりドライバから読みます。
 
 ## SMART と btrfs の scrub 結果（任意）
 
@@ -377,15 +369,28 @@ SMART のファイルにはドライブのシリアル番号が含まれます�
 
 ## UPS（Network UPS Tools）
 
-UPS を [Network UPS Tools](https://networkupstools.org)（NUT）で管理しているマシンでは、rigtop が NUT の `upsd` の既定のアドレス（`127.0.0.1:3493`）から UPS の状態を読みます（root も、ほかのソフトの導入も不要）。CPU パネルの CPU・GPU の消費電力の隣に、バッテリー残量と接続機器の消費電力を表示します（`UPS 100% 73W`）。GUI ではマウスを乗せると、機種・バッテリーの推定駆動時間・負荷・入力電圧も確認できます。停電は警告になります。バッテリー運転と、その間の残量低下は critical（`UPS: on battery (72%)`）、バッテリー交換・過負荷・値が読めないことは warning です。`rigtop --watch` でも通知できます。
+UPS を [Network UPS Tools](https://networkupstools.org)（NUT）で管理しているマシンでは、rigtop が NUT の `upsd` の既定のアドレス（`127.0.0.1:3493`）から UPS の状態を読みます（root 権限も、ほかのソフトも要りません）。CPU パネルの CPU・GPU の消費電力の隣に、バッテリー残量と接続機器の消費電力を表示します（`UPS 100% 73W`）。GUI ではマウスを乗せると、機種・バッテリーの推定駆動時間・負荷・入力電圧も確認できます。停電は警告になります。バッテリー運転と、その間の残量低下は critical（`UPS: on battery (72%)`）、バッテリー交換・過負荷・値が読めないことは warning です。`rigtop --watch` でも通知できます。
 
 UPS を別のマシンに接続している場合（NUT のクライアント）は、[設定](#設定)の `[ups] address = "nas:3493"` でそのホストを指定し、接続先の `upsd` がネットワーク越しに待ち受けるようにします（`upsd.conf` の `LISTEN`。既定ではローカルホストからの接続のみ受け付けます）。`address = ""` で無効化できます。遠隔ホストには rigtop 0.30 以降が必要です。
 
 ## 設定
 
-`~/.config/rigtop/config.toml`（Windows は `%APPDATA%\rigtop\config.toml`、Microsoft Store 版は `%LOCALAPPDATA%\Packages\C2B504BA.rigtop_1raghr5p0ryyw\LocalState\config.toml`）。GUI の「config…」で既定のアプリで開くか、フォルダーを表示できます（Windows で `.toml` を開くアプリが無ければメモ帳で開きます）。`rigtop --edit-config` は `$VISUAL` か `$EDITOR` で開き、閉じた後に書き間違いが無いか確かめます。どちらも、ファイルが無ければ全項目を既定値でコメントアウトしたひな形を作ってから開きます。どの項目も省略できます。rigtop の起動中に書き換えても、1秒ほどで反映されます。`[[hosts]]` に足したホストにはつなぎ、消したホストからは切断します（残ったホストの履歴はそのまま）。ウィジェットは作り直します。ファイルが読めないときは、その旨を表示して今の設定のまま動きます。
+設定ファイルは `~/.config/rigtop/config.toml` です（Windows は `%APPDATA%\rigtop\config.toml`、Microsoft Store 版は `%LOCALAPPDATA%\Packages\C2B504BA.rigtop_1raghr5p0ryyw\LocalState\config.toml`）。GUI の「config…」で既定のアプリで開くか、フォルダーを表示できます（Windows で `.toml` を開くアプリが無ければメモ帳で開きます）。`rigtop --edit-config` は `$VISUAL` か `$EDITOR` で開き、閉じた後に書き間違いが無いか検査します。どちらも、ファイルが無ければ全項目を既定値でコメントアウトしたひな形を作ってから開きます。どの項目も省略できます。rigtop の起動中に書き換えても、1秒ほどで反映されます。`[[hosts]]` に足したホストにはつなぎ、消したホストからは切断します（残ったホストの履歴はそのまま）。ウィジェットは作り直します。ファイルが読めないときは、その旨を表示して今の設定のまま動きます。`[[hosts]]` は「[SSH による遠隔監視](#ssh-による遠隔監視)」、`[[widgets]]` は「[ウィジェット](#ウィジェット)」で説明しています。
 
 ```toml
+[sampling]
+# 全ホストの計測の間隔（"500ms"・"2s" など）。--interval-ms を付けるとそちらを使い、
+# TUI の `+`・`-` で変えた間隔は終了するまで有効
+interval = "1s"
+
+[overview]
+# ホストのカードに出す項目（大事な順）と、プロセス一覧の列（"disk"・"user"・"command" も選べる）
+sections = ["cpu", "gpu", "memory", "processes", "network", "storage"]
+process_columns = ["cpu", "memory", "gpu", "vram"]
+processes = 10          # カードに出すプロセスの数
+include_local = true    # ローカルマシンのカードも出す
+alerts_first = false    # true なら要注意のホストを先頭に並べる
+
 [sensors]
 # センサーの各系統の表示名。キーは rigtop が表示する系統のキー
 labels = { "nct6686:nct6683.2592/fan1" = "CPU ファン" }
@@ -409,7 +414,7 @@ gpu_memory_warning_celsius = 100  # VRAM の温度（GDDR6X は 110°C で速度
 drive_warning_celsius = 70  # SMART か NVMe のセンサー
 network_errors_warning = 1  # 直近1時間のネットワークインターフェースのエラー数（Linux）。ケーブル・ポート・トランシーバーの不良
 memory_warning_percent = 90 # 使用中のメモリ（キャッシュと、ZFS の ARC のうち手放せる分を除く）
-memory_ecc_corrected_warning = 1  # 起動後に訂正された ECC エラーの数（Linux の EDAC）。訂正できなかったものは常に重大
+memory_ecc_corrected_warning = 1  # 起動後に訂正された ECC エラーの数（Linux の EDAC）。訂正できなかったものは常に critical
 gpu_memory_warning_percent = 0  # VRAM。PyTorch や JAX などは先に大半を確保するので既定は無効
 memory_pressure_warning_percent = 10  # 直近1分でメモリ待ちのタスクがいた時間の割合（Linux）
 io_pressure_warning_percent = 30      # 直近1分で全タスクが I/O 待ちだった時間の割合（Linux）
@@ -420,7 +425,7 @@ ignored_units = []          # 失敗していても警告しない systemd の�
 level = "critical"
 
 [updates]
-# github.com で新しいリリースを確かめる（起動時と interval ごと。
+# github.com で新しいリリースを確認する（起動時と interval ごと。
 # "30m"・"6h"・"1d"・"1h30m" のように書く。最短1分）
 check = true
 interval = "1h"
@@ -478,19 +483,19 @@ address = "127.0.0.1:3493"
 
 ## コード署名ポリシー（Code signing policy）
 
-Windows 版のリリースのコード署名を、[SignPath Foundation](https://signpath.org) に申請しています。承認されるまで、リリースは署名なしです。承認後は次のとおりです: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Windows 版のリリースのコード署名を、[SignPath Foundation](https://signpath.org) に申請しています。承認されるまで、リリースは署名なしです。承認後の表記: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-- **署名するもの**: Windows 版のアーカイブに入る `rigtop.exe` と `rigtop-gui.exe`。このリポジトリのタグのソースから、GitHub Actions（[`release.yml`](.github/workflows/release.yml)）でビルドしたものだけです。他の場所でビルドしたものは署名せず、署名の依頼は毎回手作業で承認します。
+- **署名するもの**: Windows 版のアーカイブに入る `rigtop.exe` と `rigtop-gui.exe`。タグを付けたソースから、GitHub Actions（[`release.yml`](.github/workflows/release.yml)）でビルドしたものだけです。他の場所でビルドしたものは署名せず、署名の依頼は毎回手作業で承認します。
 - **担当**: 作成（author）・レビュー（reviewer）・承認（approver）とも [Akiva Miura (@akivajp)](https://github.com/akivajp)。他の方からの変更はプルリクエストで受け、レビューしてから取り込みます。
 
 ### プライバシー
 
-rigtop は利用状況などの情報を集めません。つなぐ先は次だけです。
+rigtop は利用状況などの情報を集めません。接続先は次のものだけです。
 
 - 遠隔監視に指定したホスト（OS の `ssh` を使います）
 - この PC の LibreHardwareMonitor（Windows、`[lhm] url`）
 - UPS の状態を知るための、`[ups] address` の Network UPS Tools の upsd（既定はローカルホスト）
-- 新しいリリースが出ていないかの確認のための github.com（起動時と1時間ごと）。最新のリリースがどれかを問い合わせるだけで、手元の情報は送りません。[設定](#設定)の `[updates] check = false` で止められます。更新を選んだときは、github.com からリリースをダウンロードします。Microsoft Store 版はどちらも行いません（更新は Store が配ります）。
+- 新しいリリースの有無を調べるための github.com（起動時と1時間ごと）。最新のリリースがどれかを問い合わせるだけで、手元の情報は送りません。[設定](#設定)の `[updates] check = false` で止められます。更新を選んだときは、github.com からリリースをダウンロードします。Microsoft Store 版はどちらも行いません（更新は Store が配ります）。
 - `[network] public_ip` を有効にしたときだけ（既定はオフ）: グローバル IP を知るための `public_ip_url` のサービス（既定は api.ipify.org）。監視している各ホストから30分ごとに問い合わせます。通常の Web の通信と同じく、そのサービスにはホストのアドレスが見えます。
 
 ウィジェットは、設定したコマンドを実行します。遠隔ホストの rigtop を更新するとき（指示したときだけ）は、そのホストが github.com からリリースをダウンロードします。

@@ -4,7 +4,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/rigtop.svg)](https://crates.io/crates/rigtop) [![CI](https://github.com/akivajp/rigtop/actions/workflows/ci.yml/badge.svg)](https://github.com/akivajp/rigtop/actions/workflows/ci.yml)
 
-> **Early development.** The TUI and GUI work on Linux and Windows and monitor several hosts over SSH with an overview.
+> **Under active development (before 1.0).** The TUI and GUI run on Linux, Windows and macOS (Apple Silicon; checked by a user, tested less than the others).
 
 A system monitor for workstations, laptops and NAS — an alternative to btop that also shows storage health, per-process GPU usage and many hosts over SSH. Two front-ends share one data-collection core:
 
@@ -24,13 +24,6 @@ A system monitor for workstations, laptops and NAS — an alternative to btop th
 - **Multiple hosts over plain SSH**: `rigtop --agent` streams snapshots over stdin/stdout, so there is no daemon to run and no port to open.
 
 ![rigtop TUI on a NAS: a drive flagged by SMART for reallocated sectors, each disk's busy share and request time, an md RAID5 resync, a ZFS mirror with its last scrub, ZFS's read cache (ARC) in the memory panel, and the UPS next to the power draw](docs/images/rigtop-tui-nas.png)
-
-## Roadmap
-
-1. ~~Collection core and the TUI on Linux~~ (v0.1)
-2. ~~Native GUI on Linux~~ (v0.1)
-3. ~~Windows support~~ (v0.1; temperatures, fans and CPU power through LibreHardwareMonitor since v0.4; macOS on Apple Silicon checked by a user since v0.11)
-4. ~~Remote monitoring over SSH~~: one host (v0.2), several hosts with an overview (v0.3)
 
 ## Installation
 
@@ -138,9 +131,12 @@ Then, if you set them up: `sudo rigtop --uninstall-collector` removes the [SMART
 ## Usage
 
 ```sh
-cargo run --release -p rigtop            # terminal UI
-cargo run --release -p rigtop -- --help  # options (--interval-ms, --config, --dump-json)
+rigtop          # terminal UI
+rigtop-gui      # native GUI
+rigtop --help   # options (--interval-ms, --config, --host, --dump-json, ...)
 ```
+
+From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options after `--`.
 
 `--demo` (TUI and GUI) shows made-up data for three hosts instead, to try the interface; the screenshots here use it.
 
@@ -160,7 +156,7 @@ cargo run --release -p rigtop -- --help  # options (--interval-ms, --config, --d
 | `]` / `[` | lower / raise the selected process's priority by 5 nice steps (raising needs root; Linux, macOS; remote hosts need rigtop 0.22 or later) |
 | `n` | switch the network interface |
 | `i` | show or hide the interface's addresses (and the public one, with `[network] public_ip`), e.g. before a screenshot |
-| `+` / `-` | slower / faster updates |
+| `+` / `-` | slower / faster updates, until rigtop quits (`[sampling] interval` in the [configuration](#configuration) sets the usual pace) |
 | `U` | update this machine's rigtop to a new release, when the title says one is out (asks first; runs after a restart) |
 | `u` | update rigtop on this remote host to your version, when it runs an older one (asks first) |
 | `a` | alerts: every host's alerts now, and their history as they appeared and cleared, kept between runs. `↑` `↓` pick an alert of now and `z` snoozes it for 1 hour, 1 day, until it clears, or no longer (each press goes one further); `PgUp` `PgDn` scroll the history; `a` or `Esc` closes. New ones are counted in the tab bar, or in the CPU box title with one host |
@@ -174,10 +170,6 @@ With mouse support on, most terminals select text with Shift+drag.
 ### GUI
 
 ![rigtop-gui: the same panels in a native window, with smooth graphs and meters, resizable and rearrangeable, here with the process tree, a libvirt virtual machine in the container column, and the interface's addresses](docs/images/rigtop-gui.png)
-
-```sh
-cargo run --release -p rigtop-gui            # same options: --interval-ms, --config
-```
 
 Drag panel borders to resize and panel titles to rearrange. Click a column header to sort, tick "tree" to show processes under their parents, "containers" for what each container uses (click one to list its processes), double-click a process (or right-click → "Details…") for its details, right-click a process to pause or resume it, change its priority, terminate or kill it (pausing and ending ask first) or for "Notify when it exits" (a desktop notification and an entry in the alert history; remote hosts need rigtop 0.19 or later), and pick the network interface from the list.
 
@@ -372,9 +364,23 @@ A machine whose UPS is plugged into another one (a NUT client) can read it from 
 
 ## Configuration
 
-`~/.config/rigtop/config.toml` (`%APPDATA%\rigtop\config.toml` on Windows; `%LOCALAPPDATA%\Packages\C2B504BA.rigtop_1raghr5p0ryyw\LocalState\config.toml` for the Microsoft Store's copy). "config…" in the GUI opens it in the default app (Notepad on Windows when nothing else opens `.toml` files) or shows its folder, and `rigtop --edit-config` opens it in `$VISUAL` or `$EDITOR` and checks it afterwards; both first create it with every setting commented out at its default if there is none. Every setting is optional. Edits apply while rigtop runs, within a second: hosts added to `[[hosts]]` connect and removed ones disconnect (the others keep their history), and widgets restart. If the file cannot be read, rigtop says so and keeps the settings it has.
+`~/.config/rigtop/config.toml` (`%APPDATA%\rigtop\config.toml` on Windows; `%LOCALAPPDATA%\Packages\C2B504BA.rigtop_1raghr5p0ryyw\LocalState\config.toml` for the Microsoft Store's copy). "config…" in the GUI opens it in the default app (Notepad on Windows when nothing else opens `.toml` files) or shows its folder, and `rigtop --edit-config` opens it in `$VISUAL` or `$EDITOR` and checks it afterwards; both first create it with every setting commented out at its default if there is none. Every setting is optional. Edits apply while rigtop runs, within a second: hosts added to `[[hosts]]` connect and removed ones disconnect (the others keep their history), and widgets restart. If the file cannot be read, rigtop says so and keeps the settings it has. `[[hosts]]` is described under [Remote monitoring over SSH](#remote-monitoring-over-ssh), `[[widgets]]` under [Widgets](#widgets).
 
 ```toml
+[sampling]
+# Time between samples of every host ("500ms", "2s", ...). --interval-ms
+# wins over it, and the TUI's `+` and `-` change it until rigtop quits.
+interval = "1s"
+
+[overview]
+# What the host cards show, most important first, and in which columns
+# ("disk", "user" and "command" too).
+sections = ["cpu", "gpu", "memory", "processes", "network", "storage"]
+process_columns = ["cpu", "memory", "gpu", "vram"]
+processes = 10          # processes per card
+include_local = true    # a card for this machine
+alerts_first = false    # true: hosts that need attention first
+
 [sensors]
 # Names for sensor channels, keyed by the channel key rigtop shows.
 labels = { "nct6686:nct6683.2592/fan1" = "CPU fan" }
