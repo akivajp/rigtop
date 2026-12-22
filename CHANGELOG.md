@@ -7,6 +7,13 @@ include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- `[sampling] interval` in the configuration sets the time between samples of
+  `rigtop` and `rigtop-gui` ("500ms", "2s", ...), for launchers that cannot
+  pass `--interval-ms`, which still takes precedence. Edits apply while
+  rigtop runs. Durations in the configuration now take milliseconds (#16).
+
 ### Security
 
 - Updated serde_json (RUSTSEC-2026-0649, -0650, -0659), which reads what the

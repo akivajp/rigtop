@@ -33,9 +33,9 @@ struct Cli {
     #[arg(long)]
     dump_json: bool,
 
-    /// Sampling interval in milliseconds [default: 1000; for --watch,
-    /// `[watch] interval` of the configuration]. Rates (CPU %, throughput,
-    /// power) are averaged over this interval.
+    /// Sampling interval in milliseconds [default: `[sampling] interval` of
+    /// the configuration, else 1000; for --watch, `[watch] interval`].
+    /// Rates (CPU %, throughput, power) are averaged over this interval.
     #[arg(long, value_name = "MS")]
     interval_ms: Option<u64>,
 
@@ -105,8 +105,7 @@ fn main() -> Result<()> {
     let exe = std::env::current_exe().ok();
     let cli = Cli::parse();
     let interval_override = cli.interval_ms.map(Duration::from_millis);
-    let interval = interval_override.unwrap_or(Duration::from_secs(1));
-    if interval < MIN_POLL_INTERVAL {
+    if interval_override.is_some_and(|interval| interval < MIN_POLL_INTERVAL) {
         bail!(
             "--interval-ms must be at least {} ms",
             MIN_POLL_INTERVAL.as_millis()
@@ -137,12 +136,15 @@ fn main() -> Result<()> {
     .context("failed to load the configuration")?;
 
     if cli.dump_json {
+        let interval = interval_override.unwrap_or(config.sampling.poll_interval());
         return dump_json(&config, interval, cli.pretty);
     }
     if cli.test_alert {
         return watch::test_alert(&config);
     }
     if cli.agent {
+        // Only until the client sends the interval it wants.
+        let interval = interval_override.unwrap_or(Duration::from_secs(1));
         let source = LocalSource::with_config(&config);
         let stdin = io::BufReader::new(io::stdin());
         return run_agent(source, interval, stdin, io::stdout().lock()).context("agent failed");
@@ -156,7 +158,7 @@ fn main() -> Result<()> {
     if cli.watch {
         return watch::run(config, config_path, specs, interval_override);
     }
-    tui::run(config, config_path, interval, specs, exe, cli.demo)
+    tui::run(config, config_path, interval_override, specs, exe, cli.demo)
 }
 
 /// `--edit-config`: opens the configuration file in an editor and says

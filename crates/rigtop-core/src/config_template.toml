@@ -2,6 +2,9 @@
 # of one to change it from the default shown. Saved edits apply while
 # rigtop runs. More: https://github.com/akivajp/rigtop#configuration
 
+#[sampling]
+#interval = "1s"                    # time between samples of every host, e.g. "500ms" (--interval-ms wins)
+
 # Hosts to monitor over SSH; each also gets a tab and an overview card.
 #[[hosts]]
 #name = "nas"                       # also the ssh destination unless `ssh` is given

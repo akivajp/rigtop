@@ -119,9 +119,19 @@ struct Reload {
     /// The configuration in use.
     config: Config,
     host_specs: HostSpecs,
-    interval: Duration,
+    /// `--interval-ms`, over `[sampling] interval`.
+    interval_override: Option<Duration>,
     /// Made-up hosts (`--demo`): no release checks.
     demo: bool,
+}
+
+impl Reload {
+    /// Time between samples when a host starts (`+` and `-` change it for
+    /// one host).
+    fn interval(&self) -> Duration {
+        self.interval_override
+            .unwrap_or(self.config.sampling.poll_interval())
+    }
 }
 
 /// `[updates]`, with release checks off for the demo: there is nothing to
@@ -174,16 +184,18 @@ impl Releases {
 
 /// Runs the TUI until the user quits. With several hosts (this machine plus
 /// remote ones) it starts on the overview, with a tab per host. Edits to
-/// `config_path` are applied while running. `exe` is the running program,
+/// `config_path` are applied while running. `interval_override` is
+/// `--interval-ms`, over the configuration. `exe` is the running program,
 /// which `U` replaces with a new release.
 pub fn run(
     config: Config,
     config_path: Option<PathBuf>,
-    interval: Duration,
+    interval_override: Option<Duration>,
     host_specs: HostSpecs,
     exe: Option<PathBuf>,
     demo: bool,
 ) -> Result<()> {
+    let interval = interval_override.unwrap_or(config.sampling.poll_interval());
     let mut hosts: Vec<HostTui> = host_specs(&config)
         .into_iter()
         .map(|spec| HostTui::start(spec, &config, interval))
@@ -221,7 +233,7 @@ pub fn run(
         watcher: config_path.map(ConfigWatcher::new),
         config,
         host_specs,
-        interval,
+        interval_override,
         demo,
     };
 
@@ -514,7 +526,12 @@ fn apply_config(
         return;
     }
     let old = std::mem::replace(&mut reload.config, config);
+    let interval = reload.interval();
     let config = &reload.config;
+    // An edited interval applies to every host, also where `+` or `-` had
+    // changed it; other edits leave those alone.
+    let interval_changed =
+        reload.interval_override.is_none() && old.sampling.poll_interval() != interval;
 
     let shown = match screen.view {
         View::Host(index) => hosts.get(index).map(|h| h.spec.name.clone()),
@@ -531,7 +548,7 @@ fn apply_config(
                 host.spec = spec;
                 hosts.push(host);
             }
-            None => hosts.push(HostTui::start(spec, config, reload.interval)),
+            None => hosts.push(HostTui::start(spec, config, interval)),
         }
     }
     let mut stopped: Vec<Worker> = previous.into_iter().map(|h| h.worker).collect();
@@ -552,6 +569,10 @@ fn apply_config(
     }
     stop_workers(stopped);
     for host in hosts.iter_mut() {
+        if interval_changed && host.app.interval != interval {
+            host.app.interval = interval;
+            host.worker.send(Command::SetInterval(interval));
+        }
         host.app.config = config.clone();
         host.app.config.alerts = host.spec.alerts.clone();
         host.app.set_status("configuration reloaded".to_owned());
@@ -1008,7 +1029,7 @@ mod tests {
             watcher: None,
             config: Config::default(),
             host_specs: Box::new(|_| Vec::new()),
-            interval: Duration::from_secs(1),
+            interval_override: None,
             demo: false,
         };
         let mut press = |screen: &mut Screen, code| {

@@ -36,9 +36,10 @@ use rigtop_core::{Config, MIN_POLL_INTERVAL};
     about = "System monitor for workstations, laptops and NAS (native GUI), many hosts over SSH"
 )]
 struct Cli {
-    /// Sampling interval in milliseconds.
-    #[arg(long, default_value_t = 1000, value_name = "MS")]
-    interval_ms: u64,
+    /// Sampling interval in milliseconds [default: `[sampling] interval` of
+    /// the configuration, else 1000].
+    #[arg(long, value_name = "MS")]
+    interval_ms: Option<u64>,
 
     /// Configuration file [default: <config dir>/rigtop/config.toml].
     #[arg(long, value_name = "PATH")]
@@ -84,8 +85,8 @@ fn run() -> Result<()> {
     // "... (deleted)" on Linux.
     let exe = std::env::current_exe().ok();
     let cli = Cli::parse();
-    let interval = Duration::from_millis(cli.interval_ms);
-    if interval < MIN_POLL_INTERVAL {
+    let interval_override = cli.interval_ms.map(Duration::from_millis);
+    if interval_override.is_some_and(|interval| interval < MIN_POLL_INTERVAL) {
         bail!(
             "--interval-ms must be at least {} ms",
             MIN_POLL_INTERVAL.as_millis()
@@ -128,7 +129,7 @@ fn run() -> Result<()> {
                     cc,
                     config,
                     config_path,
-                    interval,
+                    interval_override,
                     &cli.hosts,
                     cli.remote_command.as_deref(),
                     cli.demo,

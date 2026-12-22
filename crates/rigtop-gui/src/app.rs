@@ -499,6 +499,8 @@ pub struct RigtopApp {
     cli_hosts: Vec<String>,
     remote_command: Option<String>,
     interval: Duration,
+    /// `--interval-ms`, over `[sampling] interval`.
+    interval_override: Option<Duration>,
     /// Context for waking the UI from new workers; `None` in tests, where
     /// hosts get no worker.
     repaint: Option<egui::Context>,
@@ -552,7 +554,7 @@ impl RigtopApp {
         cc: &eframe::CreationContext<'_>,
         config: Config,
         config_path: Option<PathBuf>,
-        interval: Duration,
+        interval_override: Option<Duration>,
         extra_hosts: &[String],
         remote_command: Option<&str>,
         demo: bool,
@@ -574,7 +576,8 @@ impl RigtopApp {
         app.cli_hosts = extra_hosts.to_vec();
         app.remote_command = remote_command.map(str::to_owned);
         app.demo = demo;
-        app.interval = interval;
+        app.interval_override = interval_override;
+        app.interval = interval_override.unwrap_or(app.config.sampling.poll_interval());
         // Kept between runs; the made-up alerts of --demo are not.
         if !demo && let Some(path) = rigtop_core::view::alert_log_path("gui") {
             app.alert_log = AlertLog::persistent(path);
@@ -626,6 +629,7 @@ impl RigtopApp {
             cli_hosts: Vec::new(),
             remote_command: None,
             interval: Duration::from_secs(1),
+            interval_override: None,
             repaint: None,
             hosts_dialog: HostsDialog::default(),
             sensors_dialog: SensorsDialog::default(),
@@ -762,6 +766,16 @@ impl RigtopApp {
     /// restart when their settings changed.
     fn apply_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
+        // Before starting hosts, which take the new interval.
+        let interval = self
+            .interval_override
+            .unwrap_or(self.config.sampling.poll_interval());
+        if self.interval != interval {
+            self.interval = interval;
+            for worker in self.hosts.iter().filter_map(|h| h.worker.as_ref()) {
+                worker.send(Command::SetInterval(interval));
+            }
+        }
         self.update_hosts();
         let mut stopped = Vec::new();
         // This machine's collector reads these settings when it starts.

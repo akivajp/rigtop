@@ -6,6 +6,10 @@
 //! Store). A missing file means "all defaults".
 //!
 //! ```toml
+//! [sampling]
+//! # Time between samples of every host ("500ms", "2s", ...); --interval-ms wins.
+//! interval = "1s"
+//!
 //! [sensors]
 //! # Names for sensor channels, keyed by the stable channel key shown in the UI.
 //! labels = { "nct6686:nct6683.2592/fan1" = "CPU fan", "nct6686:nct6683.2592/temp1" = "VRM" }
@@ -172,6 +176,8 @@ pub enum ConfigError {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    /// How often the front-ends take a sample.
+    pub sampling: SamplingConfig,
     /// Sensor naming and visibility.
     pub sensors: SensorConfig,
     /// SMART result files.
@@ -203,6 +209,32 @@ pub struct Config {
     pub hosts: Vec<HostConfig>,
     /// Extra panels beside the monitor (`[[widgets]]` tables).
     pub widgets: Vec<WidgetConfig>,
+}
+
+/// How often `rigtop` and `rigtop-gui` take a sample of every host
+/// (`rigtop --watch` has its own interval in `[watch]`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SamplingConfig {
+    /// Time between samples; `--interval-ms` takes precedence.
+    #[serde(with = "duration_text")]
+    pub interval: Duration,
+}
+
+impl Default for SamplingConfig {
+    fn default() -> Self {
+        Self {
+            interval: Duration::from_secs(1),
+        }
+    }
+}
+
+impl SamplingConfig {
+    /// Time between samples; at least [`crate::MIN_POLL_INTERVAL`],
+    /// whatever the file says.
+    pub fn poll_interval(&self) -> Duration {
+        self.interval.max(crate::MIN_POLL_INTERVAL)
+    }
 }
 
 /// Widgets drawn by rigtop itself.
@@ -783,15 +815,22 @@ impl Default for WatchConfig {
     }
 }
 
-/// Durations written as text: a number and a unit (`s`, `m`, `h` or `d`),
-/// possibly several, as in "1h30m".
+/// Durations written as text: a number and a unit (`ms`, `s`, `m`, `h` or
+/// `d`), possibly several, as in "1h30m".
 mod duration_text {
     use std::time::Duration;
 
     use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    const UNITS: [(char, u64); 4] = [('d', 86_400), ('h', 3600), ('m', 60), ('s', 1)];
+    /// Units in milliseconds, largest first.
+    const UNITS: [(&str, u64); 5] = [
+        ("d", 86_400_000),
+        ("h", 3_600_000),
+        ("m", 60_000),
+        ("s", 1000),
+        ("ms", 1),
+    ];
 
     pub fn serialize<S: Serializer>(duration: &Duration, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&format(*duration))
@@ -801,47 +840,52 @@ mod duration_text {
         let text = String::deserialize(deserializer)?;
         parse(&text).ok_or_else(|| {
             D::Error::custom(format!(
-                "invalid duration {text:?}: write a number and s, m, h or d, \
-                 e.g. \"30m\", \"6h\" or \"1h30m\""
+                "invalid duration {text:?}: write a number and ms, s, m, h or d, \
+                 e.g. \"500ms\", \"30m\" or \"1h30m\""
             ))
         })
     }
 
     /// "1h30m" -> 90 minutes; `None` for anything else.
     pub fn parse(text: &str) -> Option<Duration> {
-        let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        if text.is_empty() {
+        let text: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        let mut rest = text.as_str();
+        if rest.is_empty() {
             return None;
         }
         let mut total = 0u64;
-        let mut number = String::new();
-        for c in text.chars() {
-            if c.is_ascii_digit() {
-                number.push(c);
-                continue;
-            }
-            let (_, secs) = UNITS
-                .iter()
-                .find(|(unit, _)| *unit == c.to_ascii_lowercase())?;
+        while !rest.is_empty() {
+            // A number, then its unit up to the next number. One without
+            // the other ("6", "h") is ambiguous and matches no unit.
+            let unit_at = rest.find(|c: char| !c.is_ascii_digit())?;
+            let (number, tail) = rest.split_at(unit_at);
+            let next = tail
+                .find(|c: char| c.is_ascii_digit())
+                .unwrap_or(tail.len());
+            let (unit, tail) = tail.split_at(next);
+            let (_, millis) = UNITS.iter().find(|(name, _)| *name == unit)?;
             let value: u64 = number.parse().ok()?;
-            total = total.checked_add(value.checked_mul(*secs)?)?;
-            number.clear();
+            total = total.checked_add(value.checked_mul(*millis)?)?;
+            rest = tail;
         }
-        // A number without a unit at the end is ambiguous.
-        number.is_empty().then(|| Duration::from_secs(total))
+        Some(Duration::from_millis(total))
     }
 
-    /// 90 minutes -> "1h30m"; whole seconds only.
+    /// 90 minutes -> "1h30m"; whole milliseconds only.
     pub fn format(duration: Duration) -> String {
-        let mut secs = duration.as_secs();
-        if secs == 0 {
+        let mut millis = duration.as_millis() as u64;
+        if millis == 0 {
             return "0s".to_owned();
         }
         let mut text = String::new();
         for (unit, size) in UNITS {
-            if secs >= size {
-                text.push_str(&format!("{}{unit}", secs / size));
-                secs %= size;
+            if millis >= size {
+                text.push_str(&format!("{}{unit}", millis / size));
+                millis %= size;
             }
         }
         text
@@ -1301,6 +1345,7 @@ mod tests {
         // The defaults it shows are the real ones.
         assert_eq!(config.alerts, AlertsConfig::default());
         assert_eq!(config.watch, WatchConfig::default());
+        assert_eq!(config.sampling, SamplingConfig::default());
         assert_eq!(config.overview, OverviewConfig::default());
         assert_eq!(config.ups, UpsConfig::default());
         // As written, everything is commented out.
@@ -1422,6 +1467,25 @@ mod tests {
     }
 
     #[test]
+    fn the_sampling_interval_is_read_and_kept_above_the_minimum() {
+        let interval = |text: &str| {
+            toml::from_str::<Config>(text)
+                .unwrap()
+                .sampling
+                .poll_interval()
+        };
+        assert_eq!(interval(""), Duration::from_secs(1));
+        assert_eq!(
+            interval("[sampling]\ninterval = \"500ms\"\n"),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            interval("[sampling]\ninterval = \"1ms\"\n"),
+            crate::MIN_POLL_INTERVAL
+        );
+    }
+
+    #[test]
     fn durations_read_and_write_as_text() {
         let minutes = |m: u64| Some(Duration::from_secs(m * 60));
         assert_eq!(duration_text::parse("30m"), minutes(30));
@@ -1429,11 +1493,20 @@ mod tests {
         assert_eq!(duration_text::parse("1h 30m"), minutes(90));
         assert_eq!(duration_text::parse("1d"), minutes(24 * 60));
         assert_eq!(duration_text::parse("2H"), minutes(120));
-        for bad in ["", "6", "h", "1.5h", "1w", "-1h", "6 hours"] {
+        let millis = |ms: u64| Some(Duration::from_millis(ms));
+        assert_eq!(duration_text::parse("500ms"), millis(500));
+        assert_eq!(duration_text::parse("1s 500 ms"), millis(1500));
+        assert_eq!(duration_text::parse("1m5s"), millis(65_000));
+        for bad in ["", "6", "h", "1.5h", "1w", "-1h", "6 hours", "1h30", "5sm"] {
             assert_eq!(duration_text::parse(bad), None, "{bad:?}");
         }
         assert_eq!(duration_text::format(Duration::from_secs(5400)), "1h30m");
         assert_eq!(duration_text::format(Duration::from_secs(86_400)), "1d");
+        assert_eq!(
+            duration_text::format(Duration::from_millis(1500)),
+            "1s500ms"
+        );
+        assert_eq!(duration_text::format(Duration::from_millis(250)), "250ms");
         // The defaults survive saving and loading.
         let text = toml::to_string(&Config::default()).unwrap();
         assert!(text.contains("interval = \"1h\""), "{text}");
