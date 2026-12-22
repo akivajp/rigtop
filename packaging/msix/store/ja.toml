@@ -29,7 +29,7 @@ SSH でほかのマシンも:
 
 利用状況のデータは外部に送信しません。アプリの画面は英語です。無料のオープンソースです（MIT または Apache 2.0）。'''
 # "What's new in this version": rewrite for each release.
-release_notes = "プロセスのコマンドラインに含まれる API キー・トークン・URL のパスワードなどの秘密を伏せて表示します。GPU のメモリとホットスポットの温度を表示します（AMD、NVIDIA のデータセンター向けのカード、Linux のホストの GeForce）。Linux のホストでは、システムメモリの ECC エラーとネットワークインターフェースのエラーも警告します。"
+release_notes = "計測の間隔を設定ファイルで指定できます（[sampling] interval）。小さなウィンドウでも、1 コア 1 本の縦棒ですべての CPU コアを表示します。空きメモリのバーが赤くならないようにしました。GPU の無いホストでは、空の GPU パネルを表示しません。ライブラリの脆弱性の修正も取り込みました。"
 # 20 at most, 200 characters each.
 features = [
   "コアごとの CPU の負荷・クロック・温度・ファン・電力",

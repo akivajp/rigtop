@@ -29,7 +29,7 @@ Also: panels you can resize, rearrange and hide; graphs from one minute to 24 ho
 
 rigtop sends no telemetry. The app is in English. It is free and open source (MIT or Apache 2.0).'''
 # "What's new in this version": rewrite for each release.
-release_notes = "Process command lines hide secrets such as API keys, tokens and passwords in URLs. GPU memory and hotspot temperatures (AMD; NVIDIA data-center cards; GeForce cards on Linux hosts). Linux hosts also report ECC errors of the system memory and network interface errors as alerts."
+release_notes = "The time between samples can be set in the configuration ([sampling] interval). Every CPU core is shown in a small window too, as one bar per core. Meters of free memory no longer turn red. A host without a GPU has no empty GPU panel. Security updates of the libraries."
 # 20 at most, 200 characters each.
 features = [
   "CPU load per core, clock, temperatures, fans and power",
