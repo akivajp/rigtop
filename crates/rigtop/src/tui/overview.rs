@@ -30,6 +30,9 @@ enum BoxRow {
     NetGraph(u16),
 }
 
+/// Processes listed at least before a section below the list is left out.
+const MIN_PROCESS_ROWS: usize = 3;
+
 /// Rows a graph needs to be worth drawing, and the most it gets.
 const MIN_GRAPH_ROWS: usize = 2;
 const MAX_CPU_GRAPH_ROWS: usize = 20;
@@ -171,7 +174,16 @@ pub fn draw_tabs(
         spans.push(colored(format!("u: update agents ({outdated})"), WARN));
         spans.push(Span::raw("  "));
     }
-    spans.push(dim("Tab/0-9: switch  a: alerts  ?: help"));
+    // The most hints that fit whole.
+    let used: usize = spans.iter().map(Span::width).sum();
+    let hint = [
+        "Tab/0-9: switch  a: alerts  ?: help",
+        "Tab/0-9: switch  ?: help",
+        "?: help",
+    ]
+    .into_iter()
+    .find(|hint| used + hint.len() <= area.width as usize);
+    spans.extend(hint.map(dim));
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
     regions
 }
@@ -353,8 +365,13 @@ fn layout_row(cards: &[Card], budget: usize, processes: usize) -> Vec<Vec<BoxRow
     // Add whole sections while they fit; the process list may be shortened.
     let mut slots: Vec<Slot> = Vec::new();
     let mut used = head_height;
-    for section in order {
+    for (i, &section) in order.iter().enumerate() {
         let left = budget.saturating_sub(used);
+        let processes = if section == OverviewSection::Processes {
+            process_limit(cards, &order[i + 1..], left, processes)
+        } else {
+            processes
+        };
         let cells: Vec<Vec<Line<'static>>> = cards
             .iter()
             .map(|card| {
@@ -520,6 +537,30 @@ fn head_lines(card: &Card) -> Vec<Line<'static>> {
         )));
     }
     lines
+}
+
+/// How many of the `wanted` processes to list in `left` rows, so that the
+/// sections `after` the list keep their rows: a NAS would rather show its
+/// disks than a tenth process. As many of those sections as fit next to
+/// [`MIN_PROCESS_ROWS`] processes count.
+fn process_limit(cards: &[Card], after: &[OverviewSection], left: usize, wanted: usize) -> usize {
+    // The header of the list takes a row too.
+    let room = left.saturating_sub(1);
+    let least = wanted.min(MIN_PROCESS_ROWS);
+    let mut kept = 0;
+    for &section in after {
+        let height = cards
+            .iter()
+            .filter(|card| card.sections.contains(&section))
+            .map(|card| section_lines(card, section, left, 0).len())
+            .max()
+            .unwrap_or(0);
+        if kept + height + least > room {
+            break;
+        }
+        kept += height;
+    }
+    wanted.min(room - kept)
 }
 
 /// The lines of one section of a box, with `left` rows left for it.
@@ -1122,6 +1163,54 @@ mod tests {
         assert!(rows[0].iter().any(|r| r == "<graph>"));
         assert!(rows[1].iter().any(|r| r.contains("GPU model 2")));
         assert!(rows[0].iter().any(|r| r.contains("GPU model 0")));
+    }
+
+    #[test]
+    fn the_process_list_leaves_room_for_the_sections_below() {
+        use rigtop_core::snapshot::{FilesystemUsage, ProcessInfo};
+        use std::time::Duration;
+        let app = App::new(Default::default(), Duration::from_secs(1));
+        let mut shot = snapshot(0);
+        shot.processes = (1..=20)
+            .map(|pid| ProcessInfo {
+                pid,
+                name: format!("proc{pid}"),
+                ..Default::default()
+            })
+            .collect();
+        shot.filesystems = vec![FilesystemUsage {
+            mount_points: vec!["/srv".to_owned()],
+            total_bytes: 100,
+            available_bytes: 10,
+            ..Default::default()
+        }];
+        let sections = [
+            OverviewSection::Cpu,
+            OverviewSection::Processes,
+            OverviewSection::Storage,
+        ];
+        let card = Card {
+            app: &app,
+            snapshot: &shot,
+            sections: &sections,
+            width: 60,
+        };
+        let listed = |budget| {
+            let rows = texts(&layout_row(std::slice::from_ref(&card), budget, 10)[0]);
+            assert!(rows.len() <= budget, "{rows:#?}");
+            let processes = rows.iter().filter(|r| r.starts_with("proc")).count();
+            (processes, rows.iter().any(|r| r.starts_with("/srv")))
+        };
+        // Warnings of the box ("/srv 90% full") come first.
+        let head = head_lines(&card).len();
+        let cpu = cpu_lines(&app, &shot, 60).len();
+        let storage = storage_lines(&shot, 60).len();
+        let rest = head + cpu + 1 + storage;
+        assert_eq!(listed(rest + 10), (10, true), "room for everything");
+        assert_eq!(listed(rest + 6), (6, true), "a shorter list");
+        assert_eq!(listed(rest + 3), (3, true));
+        // Too low for both: the list, which comes first, takes the rows.
+        assert_eq!(listed(rest + 2), (2 + storage, false));
     }
 
     #[test]

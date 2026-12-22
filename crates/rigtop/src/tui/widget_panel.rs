@@ -10,7 +10,7 @@ use ratatui::widgets::Paragraph;
 use rigtop_core::format;
 use rigtop_core::widget::{GaugeStyle, Level, Widget, WidgetRow, WidgetSource};
 
-use super::ui::{BAD, BORDER, DIM, METER_EMPTY, OK, WARN, colored, dim, meter, panel};
+use super::ui::{BAD, BORDER, DIM, OK, WARN, colored, dim, meter, panel, solid_meter};
 
 /// Width of the column.
 pub const WIDTH: u16 = 42;
@@ -113,15 +113,6 @@ fn row_line(row: &WidgetRow, width: usize) -> Line<'static> {
         None => Span::raw(value),
     });
     Line::from(spans)
-}
-
-/// A meter in one color (for amounts left, where full is good).
-fn solid_meter(width: usize, ratio: f64, color: Color) -> Vec<Span<'static>> {
-    let filled = ((ratio.clamp(0.0, 1.0) * width as f64).round() as usize).min(width);
-    vec![
-        colored("■".repeat(filled), color),
-        colored("■".repeat(width - filled), METER_EMPTY),
-    ]
 }
 
 fn level_color(level: Level) -> Option<Color> {

@@ -136,27 +136,29 @@ pub fn hosts_button(ui: &mut Ui, actions: &mut Vec<ViewAction>) {
 /// "config…": a menu to open the configuration file (created with every
 /// setting commented out if there is none) or its folder.
 pub fn config_button(ui: &mut Ui, path: Option<&std::path::Path>, actions: &mut Vec<ViewAction>) {
-    ui.menu_button(dim("config…"), |ui| {
-        let Some(path) = path else {
-            ui.label(dim("no place for a configuration file on this system"));
-            return;
-        };
-        ui.label(dim(path.display().to_string()));
-        if ui
-            .button("open the file")
-            .on_hover_text("in the default app; saved changes apply at once")
-            .clicked()
-        {
-            actions.push(ViewAction::OpenConfig);
-            ui.close();
-        }
-        if ui.button("show the folder").clicked() {
-            actions.push(ViewAction::OpenConfigFolder);
-            ui.close();
-        }
-    })
-    .response
-    .on_hover_text("open the configuration file");
+    let button = egui::Button::new(dim("config…")).frame(false);
+    egui::containers::menu::MenuButton::from_button(button)
+        .ui(ui, |ui| {
+            let Some(path) = path else {
+                ui.label(dim("no place for a configuration file on this system"));
+                return;
+            };
+            ui.label(dim(path.display().to_string()));
+            if ui
+                .button("open the file")
+                .on_hover_text("in the default app; saved changes apply at once")
+                .clicked()
+            {
+                actions.push(ViewAction::OpenConfig);
+                ui.close();
+            }
+            if ui.button("show the folder").clicked() {
+                actions.push(ViewAction::OpenConfigFolder);
+                ui.close();
+            }
+        })
+        .0
+        .on_hover_text("open the configuration file");
 }
 
 /// "widgets": shows or hides the widget column, for room on small screens.

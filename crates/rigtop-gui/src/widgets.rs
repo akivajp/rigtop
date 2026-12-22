@@ -2,7 +2,7 @@
 //! segmented meters, painted directly with egui's painter.
 
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
-use egui::{Color32, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
 /// Window background.
 pub const BACKGROUND: Color32 = Color32::from_rgb(22, 22, 30);
@@ -14,6 +14,8 @@ pub const TEXT: Color32 = Color32::from_rgb(215, 215, 225);
 pub const DIM: Color32 = Color32::from_rgb(125, 125, 140);
 /// Unfilled meter segments and graph baselines.
 pub const EMPTY: Color32 = Color32::from_rgb(52, 52, 64);
+/// Meters of memory that is free or can be freed.
+pub const SPARE: Color32 = Color32::from_rgb(80, 145, 175);
 /// Title colors per panel (same as the TUI).
 pub const CPU_TITLE: Color32 = Color32::from_rgb(120, 210, 120);
 pub const MEM_TITLE: Color32 = Color32::from_rgb(230, 200, 90);
@@ -173,9 +175,23 @@ fn vertex(pos: Pos2, color: Color32) -> Vertex {
     }
 }
 
-/// Paints a horizontal meter: a rounded track with a smooth fill whose
-/// color follows btop's gradient along the full length (green at the left,
-/// red at the right end), so a fuller meter also reads "hotter".
+/// Text on top of a graph, on a shade of the background so that it stays
+/// readable where the graph is high.
+pub fn text_over_graph(
+    ui: &Ui,
+    pos: Pos2,
+    anchor: Align2,
+    text: String,
+    font: FontId,
+    color: Color32,
+) {
+    let galley = ui.painter().layout_no_wrap(text, font, color);
+    let rect = anchor.anchor_size(pos, galley.size());
+    ui.painter()
+        .rect_filled(rect, 2.0, BACKGROUND.gamma_multiply(0.7));
+    ui.painter().galley(rect.min, galley, color);
+}
+
 /// A meter filled in one color (for amounts left, where full is good).
 pub fn paint_solid_meter(ui: &Ui, rect: Rect, ratio: f32, color: Color32) {
     let painter = ui.painter_at(rect);
@@ -190,6 +206,9 @@ pub fn paint_solid_meter(ui: &Ui, rect: Rect, ratio: f32, color: Color32) {
     }
 }
 
+/// Paints a horizontal meter: a rounded track with a smooth fill whose
+/// color follows btop's gradient along the full length (green at the left,
+/// red at the right end), so a fuller meter also reads "hotter".
 pub fn paint_meter(ui: &Ui, rect: Rect, ratio: f32) {
     let painter = ui.painter_at(rect);
     let bar_height = (rect.height() * 0.6).clamp(3.0, 10.0);

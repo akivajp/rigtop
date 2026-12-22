@@ -1204,10 +1204,29 @@ impl RigtopApp {
                         if host.state.snapshot.is_none() {
                             waiting_screen(ui, host);
                         } else {
+                            // A host without a GPU leaves the panel's room
+                            // to the others. Only for this frame: the layout
+                            // is shared by all hosts and saved.
+                            let no_gpu = host
+                                .state
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.gpus.is_empty());
+                            let skipped = self
+                                .tree
+                                .tiles
+                                .find_pane(&Pane::Gpu)
+                                .filter(|&id| no_gpu && self.tree.is_visible(id));
+                            if let Some(id) = skipped {
+                                self.tree.set_visible(id, false);
+                            }
                             let mut behavior = Behavior {
                                 state: &mut host.state,
                             };
                             self.tree.ui(&mut behavior, ui);
+                            if let Some(id) = skipped {
+                                self.tree.set_visible(id, true);
+                            }
                         }
                         // A change in this host's process table goes to
                         // every host (next frame) and is kept between runs.
@@ -2648,6 +2667,18 @@ mod tests {
     }
 
     #[test]
+    fn a_host_without_a_gpu_has_no_gpu_panel() {
+        let mut snapshot = sample_snapshot();
+        snapshot.gpus.clear();
+        let mut harness = harness_with(snapshot);
+        harness.run();
+        assert!(harness.query_by_label("no GPU found").is_none());
+        // The layout, which other hosts share, still has the panel.
+        assert!(hidden_panes(&harness.state().tree).is_empty());
+        assert!(is_complete_layout(&harness.state().tree));
+    }
+
+    #[test]
     fn new_releases_offer_an_update_and_a_restart() {
         let mut harness = harness_with(sample_snapshot());
         harness.state_mut().update_dialog.ask_self("9.9.9");
@@ -2991,7 +3022,12 @@ mod tests {
                     .label(label);
                 match harness.query(checkbox) {
                     Some(node) => node.click(),
-                    None => harness.get_by_label(label).click(),
+                    // The first one: a host's tab before its card.
+                    None => harness
+                        .query_all_by_label(label)
+                        .next()
+                        .unwrap_or_else(|| panic!("nothing is labeled {label:?}"))
+                        .click(),
                 }
                 harness.run();
             }

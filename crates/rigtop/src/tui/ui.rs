@@ -39,6 +39,8 @@ pub(super) const BORDER: Color = Color::Rgb(85, 85, 100);
 pub(super) const DIM: Color = Color::Rgb(125, 125, 140);
 /// Unfilled part of meters.
 pub(super) const METER_EMPTY: Color = Color::Rgb(55, 55, 65);
+/// Meters of memory that is free or can be freed.
+const SPARE: Color = Color::Rgb(80, 145, 175);
 /// Title colors per box.
 pub(super) const CPU_TITLE: Color = Color::Rgb(120, 210, 120);
 pub(super) const MEM_TITLE: Color = Color::Rgb(230, 200, 90);
@@ -525,6 +527,15 @@ pub(super) fn meter(width: usize, ratio: f64) -> Vec<Span<'static>> {
         .collect()
 }
 
+/// A meter in one color (for amounts left, where full is good).
+pub(super) fn solid_meter(width: usize, ratio: f64, color: Color) -> Vec<Span<'static>> {
+    let filled = ((ratio.clamp(0.0, 1.0) * width as f64).round() as usize).min(width);
+    vec![
+        colored("■".repeat(filled), color),
+        colored("■".repeat(width - filled), METER_EMPTY),
+    ]
+}
+
 /// Color for a percentage (0 green .. 100 red).
 pub(super) fn percent_color(percent: f64) -> Color {
     graph::heat_color(percent / 100.0)
@@ -552,18 +563,34 @@ struct CpuLayout {
     height: u16,
     /// Whether the usage graph takes the left 40% of the box.
     graph: bool,
-    /// Whether core cells have meters (otherwise the compact "C12  34%").
-    meters: bool,
+    cells: CoreCells,
+}
+
+/// How the CPU box shows each core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CoreCells {
+    /// "C12 ■■■■■  34%"
+    Meters,
+    /// "C12  34%"
+    Numbers,
+    /// One bar a column wide, for many cores on a small terminal.
+    Bars,
 }
 
 impl CpuLayout {
     /// Narrowest cell for this style.
     fn cell_min_width(self) -> u16 {
-        if self.meters {
-            CORE_CELL_MIN_WIDTH
-        } else {
-            CORE_CELL_COMPACT_WIDTH
+        match self.cells {
+            CoreCells::Meters => CORE_CELL_MIN_WIDTH,
+            CoreCells::Numbers => CORE_CELL_COMPACT_WIDTH,
+            CoreCells::Bars => 1,
         }
+    }
+
+    /// Lines of the box besides the core grid: the borders, the info lines
+    /// and, without a graph to draw it on, the total.
+    fn other_lines(self) -> u16 {
+        CPU_INFO_LINES + 2 + u16::from(!self.graph)
     }
 
     /// Width of the core grid inside a box of `width`.
@@ -580,34 +607,43 @@ impl CpuLayout {
     fn height_for(self, cores: usize, width: u16, rows: u16) -> u16 {
         let (_, used_rows, _) =
             core_grid_layout(cores, self.grid_width(width), rows, self.cell_min_width());
-        used_rows as u16 + CPU_INFO_LINES + 2
+        used_rows as u16 + self.other_lines()
     }
 }
 
 /// Chooses the richest CPU box style whose core grid fits in
 /// [`CPU_BOX_MAX_PERCENT`] of the height (graph + meters, then meters only,
-/// then compact cells), and grows it towards [`CPU_BOX_SHARE_PERCENT`] on
+/// then compact cells, then a bar per core), and grows it towards [`CPU_BOX_SHARE_PERCENT`] on
 /// tall terminals so that meters get longer.
 fn cpu_layout(cores: usize, area: Rect) -> CpuLayout {
     let cores = cores.max(1);
     let limit = (area.height * CPU_BOX_MAX_PERCENT / 100).max(7);
-    let styles = [(true, true), (false, true), (false, false)].map(|(graph, meters)| CpuLayout {
+    let styles = [
+        (true, CoreCells::Meters),
+        (false, CoreCells::Meters),
+        (false, CoreCells::Numbers),
+        (false, CoreCells::Bars),
+    ]
+    .map(|(graph, cells)| CpuLayout {
         height: 0,
         graph,
-        meters,
+        cells,
     });
     // The most compact grid of a style uses as many columns as fit (rows = 1 request).
     let mut layout = styles
         .into_iter()
         .find(|style| style.height_for(cores, area.width, 1) <= limit)
-        .unwrap_or(styles[2]);
+        .unwrap_or(styles[3]);
     let minimal = layout.height_for(cores, area.width, 1);
     let preferred = (area.height * CPU_BOX_SHARE_PERCENT / 100)
         .min(limit)
-        .min(cores as u16 + CPU_INFO_LINES + 2);
+        .min(cores as u16 + layout.other_lines());
     // Allowing more rows means fewer, wider columns; the box then shrinks to
     // the rows actually used, so no blank lines remain.
-    let rows = preferred.max(minimal).saturating_sub(CPU_INFO_LINES + 2);
+    let rows = match layout.cells {
+        CoreCells::Bars => 1,
+        _ => preferred.max(minimal).saturating_sub(layout.other_lines()),
+    };
     layout.height = layout.height_for(cores, area.width, rows).max(7);
     layout
 }
@@ -702,19 +738,22 @@ fn draw_cpu(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect, layou
         dim(format!(" {}", cpu.model)),
     ]);
     let [grid_area, info_area] = if layout.graph {
+        // One column stays empty, so that neither the graph nor the model
+        // runs into the core grid and the info lines.
+        let graph_area = Rect {
+            width: graph_area.width.saturating_sub(1),
+            ..graph_area
+        };
         let samples = app.history.cpu.graph(
             BrailleGraph::capacity(graph_area.width),
             app.graph_span,
             app.interval,
         );
         frame.render_widget(BrailleGraph::new(&samples, 100.0), graph_area);
-        // One cell short of the graph, so the model does not run into the
-        // core grid.
         frame.render_widget(
             Paragraph::new(total),
             Rect {
                 height: 1,
-                width: graph_area.width.saturating_sub(1),
                 ..graph_area
             },
         );
@@ -744,6 +783,12 @@ fn draw_core_grid(frame: &mut Frame, cpu: &CpuStats, layout: CpuLayout, area: Re
     if area.width < cell_min || area.height == 0 || cores.is_empty() {
         return;
     }
+    if layout.cells == CoreCells::Bars {
+        let lines = core_bars(cores, area.width as usize, area.height as usize);
+        frame.render_widget(Paragraph::new(lines), area);
+        return;
+    }
+    let meters = layout.cells == CoreCells::Meters;
     let (columns, rows, cell_width) =
         core_grid_layout(cores.len(), area.width, area.height, cell_min);
     let digits = cores.len().saturating_sub(1).to_string().len();
@@ -751,15 +796,13 @@ fn draw_core_grid(frame: &mut Frame, cpu: &CpuStats, layout: CpuLayout, area: Re
     // core's temperature, when the CPU has per-core sensors) and " 4.2G"
     // when wide. The temperature comes first when space is short.
     let base = 1 + digits + 1 + 5 + 1;
-    let show_temp = layout.meters
-        && cell_width >= base + 5 + 3
-        && cpu.per_core_celsius.iter().any(Option::is_some);
+    let show_temp =
+        meters && cell_width >= base + 5 + 3 && cpu.per_core_celsius.iter().any(Option::is_some);
     let temp_width = if show_temp { 5 } else { 0 };
-    let show_freq = layout.meters
-        && cell_width >= CORE_FREQ_MIN_WIDTH + temp_width
-        && !cpu.per_core_mhz.is_empty();
+    let show_freq =
+        meters && cell_width >= CORE_FREQ_MIN_WIDTH + temp_width && !cpu.per_core_mhz.is_empty();
     let fixed = base + temp_width + if show_freq { 5 } else { 0 };
-    let meter_width = if layout.meters {
+    let meter_width = if meters {
         cell_width.saturating_sub(fixed).max(3)
     } else {
         0
@@ -798,6 +841,32 @@ fn draw_core_grid(frame: &mut Frame, cpu: &CpuStats, layout: CpuLayout, area: Re
         lines.push(Line::from(spans));
     }
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// A vertical bar per core, in order: as tall as `height` allows, and with
+/// gaps when the cores fit on one line with room to spare.
+fn core_bars(cores: &[f32], width: usize, height: usize) -> Vec<Line<'static>> {
+    const LEVELS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+    let cell = (width / cores.len()).clamp(1, 3);
+    let chunks = cores.chunks(width / cell);
+    let bar_height = (height / chunks.len()).max(1);
+    let mut lines = Vec::with_capacity(chunks.len() * bar_height);
+    for chunk in chunks {
+        for row in (0..bar_height).rev() {
+            let mut spans = Vec::with_capacity(chunk.len());
+            for &usage in chunk {
+                // An idle core keeps the lowest step, so that it is there.
+                let full = bar_height * 8;
+                let steps = ((usage as f64 / 100.0 * full as f64).round() as usize).clamp(1, full);
+                let level = steps.saturating_sub(row * 8).min(8);
+                let bar = LEVELS[level].repeat((cell - 1).max(1));
+                let gap = if cell > 1 { " " } else { "" };
+                spans.push(colored(format!("{bar}{gap}"), percent_color(usage as f64)));
+            }
+            lines.push(Line::from(spans));
+        }
+    }
+    lines
 }
 
 /// Load average and temperatures, then power and fans; each line keeps to
@@ -991,7 +1060,13 @@ fn draw_memory(frame: &mut Frame, snapshot: &Snapshot, area: Rect) {
         .into_iter()
         .map(|(label, bytes, ratio)| {
             let mut spans = vec![dim(format!("{label:<7}"))];
-            spans.extend(meter(meter_width, ratio));
+            // More is not worse for what is free or can be freed: one calm
+            // color instead of green to red.
+            spans.extend(if matches!(label, "Used" | "Swap") {
+                meter(meter_width, ratio)
+            } else {
+                solid_meter(meter_width, ratio, SPARE)
+            });
             spans.push(Span::raw(format!(" {:>6}", format::bytes(bytes))));
             spans.push(dim(format!(" {:>4.0}%", ratio * 100.0)));
             Line::from(spans)
@@ -1232,7 +1307,19 @@ fn draw_storage(frame: &mut Frame, snapshot: &Snapshot, area: Rect) {
     let block = panel("storage", STORAGE_TITLE);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    frame.render_widget(Paragraph::new(storage_lines(snapshot, inner.width)), inner);
+    let mut lines = storage_lines(snapshot, inner.width);
+    // A short terminal says that there is more: RAID arrays and pools come
+    // last, and missing them silently would look as if there were none.
+    let room = inner.height as usize;
+    if room > 1 && lines.len() > room {
+        let hidden = lines.len() - (room - 1);
+        lines.truncate(room - 1);
+        lines.push(Line::from(colored(
+            format!("… {hidden} more lines (v: hide boxes)"),
+            WARN,
+        )));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 /// Filesystems, devices (I/O, temperature, SMART), btrfs and md RAID.
@@ -1404,7 +1491,10 @@ fn storage_lines(snapshot: &Snapshot, width: u16) -> Vec<Line<'static>> {
                 WARN,
             )]));
             if let Some(minutes) = sync.finish_minutes {
-                groups.push(Group::optional(vec![dim(format!(" eta {minutes:.0}m"))]));
+                groups.push(Group::optional(vec![dim(format!(
+                    " eta {}",
+                    format::hours_minutes((minutes * 60.0) as u64)
+                ))]));
             }
         }
         lines.extend(fit_groups(groups, width));
@@ -2100,6 +2190,25 @@ fn draw_processes(
     )
     .style(Style::default().add_modifier(Modifier::BOLD));
 
+    // Same column split as ratatui's Table (Flex::Start, one space apart),
+    // to cut long names with "…" and to map clicks to columns and rows.
+    let widths: Vec<Constraint> = columns.iter().map(|c| c.constraint(app.tree)).collect();
+    let inner = Rect {
+        x: area.x + 1,
+        y: area.y + 1,
+        width: area.width.saturating_sub(2),
+        height: area.height.saturating_sub(2),
+    };
+    let column_rects = Layout::horizontal(widths.clone())
+        .flex(Flex::Start)
+        .spacing(1)
+        .split(inner);
+    let width_of = |column: ProcColumn| {
+        let index = columns.iter().position(|c| *c == column);
+        index.map_or(0, |i| column_rects[i].width as usize)
+    };
+    let cut = |column: ProcColumn, text: &str| format::truncate(text, width_of(column));
+
     let table_rows: Vec<Row> = rows
         .iter()
         .map(|row| {
@@ -2107,31 +2216,39 @@ fn draw_processes(
             let cpu = p.cpu_percent as f64;
             Row::new(columns.iter().map(|column| match column {
                 ProcColumn::Pid => Cell::from(p.pid.to_string()),
-                ProcColumn::Program => Cell::from(Line::from(vec![
-                    dim(row.tree_prefix.clone()),
-                    // Watched for its exit (`x`).
-                    if app.exit_watch.contains(p.pid) {
-                        colored(p.name.clone(), WARN)
+                ProcColumn::Program => {
+                    // Paused (`p`); the name makes room for it.
+                    let stopped = if rigtop_core::view::is_stopped(p) {
+                        " stopped"
                     } else {
-                        Span::raw(p.name.clone())
-                    },
-                    // Paused (`p`).
-                    if rigtop_core::view::is_stopped(p) {
-                        colored(" stopped", WARN)
-                    } else {
-                        Span::raw("")
-                    },
-                ])),
-                ProcColumn::Command => {
-                    Cell::from(Span::styled(p.command.clone(), Style::default().fg(DIM)))
+                        ""
+                    };
+                    let prefix = dim(row.tree_prefix.clone());
+                    let room = width_of(ProcColumn::Program)
+                        .saturating_sub(prefix.width() + stopped.len());
+                    let name = format::truncate(&p.name, room);
+                    Cell::from(Line::from(vec![
+                        prefix,
+                        // Watched for its exit (`x`).
+                        if app.exit_watch.contains(p.pid) {
+                            colored(name, WARN)
+                        } else {
+                            Span::raw(name)
+                        },
+                        colored(stopped, WARN),
+                    ]))
                 }
+                ProcColumn::Command => Cell::from(dim(cut(ProcColumn::Command, &p.command))),
                 ProcColumn::Threads => {
                     Cell::from(p.threads.map_or(String::new(), |t| t.to_string()))
                 }
-                ProcColumn::User => Cell::from(p.user.clone()),
-                ProcColumn::Container => Cell::from(Span::styled(
-                    p.container.clone().unwrap_or_default(),
-                    Style::default().fg(NET_TITLE),
+                ProcColumn::User => Cell::from(cut(ProcColumn::User, &p.user)),
+                ProcColumn::Container => Cell::from(colored(
+                    cut(
+                        ProcColumn::Container,
+                        p.container.as_deref().unwrap_or_default(),
+                    ),
+                    NET_TITLE,
                 )),
                 ProcColumn::Memory => Cell::from(format::bytes(p.memory_bytes)),
                 ProcColumn::Cpu => Cell::from(Span::styled(
@@ -2150,8 +2267,7 @@ fn draw_processes(
         })
         .collect();
 
-    let widths: Vec<Constraint> = columns.iter().map(|c| c.constraint(app.tree)).collect();
-    let table = Table::new(table_rows, widths.clone())
+    let table = Table::new(table_rows, widths)
         .header(header)
         .block(block)
         .row_highlight_style(
@@ -2169,18 +2285,6 @@ fn draw_processes(
     }
     frame.render_stateful_widget(table, area, state);
 
-    // Same column split as ratatui's Table (Flex::Start, one space apart),
-    // so clicks can be mapped back to columns and rows.
-    let inner = Rect {
-        x: area.x + 1,
-        y: area.y + 1,
-        width: area.width.saturating_sub(2),
-        height: area.height.saturating_sub(2),
-    };
-    let column_rects = Layout::horizontal(widths)
-        .flex(Flex::Start)
-        .spacing(1)
-        .split(inner);
     ProcTableHit {
         header_y: inner.y,
         rows: Rect {
@@ -2851,7 +2955,7 @@ mod tests {
     fn cpu_layout_degrades_on_small_terminals() {
         // 32 cores on 210x70: graph + meters, grown so that no row is blank.
         let big = cpu_layout(32, Rect::new(0, 0, 210, 70));
-        assert!(big.graph && big.meters);
+        assert!(big.graph && big.cells == CoreCells::Meters);
         let (_, rows, _) = core_grid_layout(
             32,
             big.grid_width(210),
@@ -2863,8 +2967,52 @@ mod tests {
 
         // 80x24: neither graph+meters (11 rows) nor meters only fit in 10 lines.
         let small = cpu_layout(32, Rect::new(0, 0, 80, 24));
-        assert!(!small.graph && !small.meters);
+        assert!(!small.graph && small.cells == CoreCells::Numbers);
         assert!(small.height <= 10, "{small:?}");
+
+        // 128 cores there: a bar per core rather than a box that takes the
+        // whole screen.
+        let many = cpu_layout(128, Rect::new(0, 0, 80, 24));
+        assert_eq!(many.cells, CoreCells::Bars);
+        assert!(many.height <= 10, "{many:?}");
+    }
+
+    #[test]
+    fn every_core_is_on_the_screen() {
+        // Without the graph, the total takes a line of its own, which once
+        // cost the last row of the grid.
+        for (width, height) in [(80, 24), (100, 30), (127, 45), (200, 50)] {
+            let mut app = App::new(Default::default(), Duration::from_secs(1));
+            app.apply(Event::Snapshot(Box::new(sample_snapshot())));
+            let text = render(&mut app, width, height);
+            for core in 0..32 {
+                assert!(
+                    text.contains(&format!("C{core} ")),
+                    "C{core} at {width}x{height}:\n{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn core_bars_show_every_core_at_its_height() {
+        let bars = |cores: &[f32], width, height| plain(&core_bars(cores, width, height));
+        // Two rows of 8 steps each; an idle core keeps the lowest one.
+        assert_eq!(bars(&[0.0, 50.0, 100.0], 9, 2), ["      ██ ", "▁▁ ██ ██ "]);
+        // More cores than columns continue on the next line.
+        let lines = bars(&[100.0; 128], 78, 2);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines.concat().chars().count(), 128);
+    }
+
+    #[test]
+    fn a_short_storage_box_says_that_there_is_more() {
+        let mut terminal = Terminal::new(TestBackend::new(60, 5)).unwrap();
+        terminal
+            .draw(|f| draw_storage(f, &sample_snapshot(), f.area()))
+            .unwrap();
+        let text = terminal.backend().to_string();
+        assert!(text.contains("more lines (v: hide boxes)"), "{text}");
     }
 
     #[test]

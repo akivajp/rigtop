@@ -164,7 +164,7 @@ fn view_controls(ui: &mut Ui, state: &mut GuiState) {
         .add(small(&format!("graph {}", state.graph_span.label())))
         .on_hover_text(
             "time the graphs cover: fit to the width (one sample per pixel), \
-             or the last 1, 5, 15 minutes or hour; click for the next",
+             or the last 1, 5, 15 minutes, 1, 6 or 24 hours; click for the next",
         )
         .clicked()
     {
@@ -292,7 +292,8 @@ fn cpu(ui: &mut Ui, state: &GuiState) -> CpuRequests {
         state.interval,
     );
     widgets::paint_area_graph(ui, graph_rect, &samples, 100.0, widgets::heat_color, false);
-    ui.painter().text(
+    widgets::text_over_graph(
+        ui,
         graph_rect.left_top(),
         egui::Align2::LEFT_TOP,
         format!("{:.0}%", cpu.total_percent),
@@ -304,7 +305,8 @@ fn cpu(ui: &mut Ui, state: &GuiState) -> CpuRequests {
     let model_font = FontId::monospace(12.0);
     let glyph = ui.fonts_mut(|f| f.glyph_width(&model_font, 'M')).max(1.0);
     let model_chars = ((graph_width - 52.0) / glyph).floor().max(0.0) as usize;
-    ui.painter().text(
+    widgets::text_over_graph(
+        ui,
         graph_rect.left_top() + vec2(48.0, 0.0),
         egui::Align2::LEFT_TOP,
         format::truncate(&cpu.model, model_chars),
@@ -334,9 +336,9 @@ struct CoreGrid {
 }
 
 /// Chooses the richest cell style whose rows fit in the height, using as
-/// few columns as the height allows so that meters stay long. When even the
-/// compact style does not fit, it is used anyway (the grid is clipped).
-fn core_grid_layout(cores: usize, width: f32, height: f32) -> CoreGrid {
+/// few columns as the height allows so that meters stay long; `None` when
+/// even the compact style does not fit.
+fn core_grid_layout(cores: usize, width: f32, height: f32) -> Option<CoreGrid> {
     let max_rows = (height / ROW_HEIGHT).floor().max(1.0) as usize;
     let layout = |(min_width, meters): (f32, bool)| {
         let max_columns = (width / min_width).floor().max(1.0) as usize;
@@ -353,7 +355,42 @@ fn core_grid_layout(cores: usize, width: f32, height: f32) -> CoreGrid {
         .into_iter()
         .map(layout)
         .find(|grid| grid.rows <= max_rows)
-        .unwrap_or_else(|| layout(CORE_CELL_STYLES[CORE_CELL_STYLES.len() - 1]))
+}
+
+/// A vertical bar per core, for many cores in little room; the pointer
+/// tells which core is which.
+fn core_bars(ui: &Ui, rect: egui::Rect, cpu: &CpuStats) {
+    let painter = ui.painter_at(rect);
+    let step = rect.width() / cpu.per_core_percent.len() as f32;
+    let gap = if step >= 4.0 { 2.0 } else { 0.0 };
+    for (index, &usage) in cpu.per_core_percent.iter().enumerate() {
+        let left = rect.left() + index as f32 * step;
+        let track = egui::Rect::from_min_max(
+            pos2(left, rect.top()),
+            pos2(left + step - gap, rect.bottom()),
+        );
+        painter.rect_filled(track, 1.0, widgets::EMPTY);
+        let height = (track.height() * (usage / 100.0).clamp(0.0, 1.0)).max(1.0);
+        let bar = track.with_min_y(track.bottom() - height);
+        painter.rect_filled(bar, 1.0, percent_color(usage));
+    }
+    ui.interact(rect, ui.scope_id().with("core_bars"), Sense::hover())
+        .on_hover_ui_at_pointer(|ui| {
+            let Some(pointer) = ui.ctx().pointer_hover_pos() else {
+                return;
+            };
+            let index = ((pointer.x - rect.left()) / step).max(0.0) as usize;
+            if let Some(usage) = cpu.per_core_percent.get(index) {
+                let mut text = format!("C{index} {usage:.0}%");
+                if let Some(celsius) = cpu.per_core_celsius.get(index).copied().flatten() {
+                    text.push_str(&format!(" {celsius:.0}°C"));
+                }
+                if let Some(mhz) = cpu.per_core_mhz.get(index) {
+                    text.push_str(&format!(" {:.1}GHz", *mhz as f64 / 1000.0));
+                }
+                ui.label(text);
+            }
+        });
 }
 
 /// Per-core meters, column-major like btop, with the core's temperature
@@ -368,7 +405,10 @@ fn core_grid(ui: &Ui, rect: egui::Rect, cpu: &CpuStats) -> f32 {
     if cores.is_empty() || rect.width() < 60.0 || rect.height() < ROW_HEIGHT {
         return 0.0;
     }
-    let grid = core_grid_layout(cores.len(), rect.width(), rect.height());
+    let Some(grid) = core_grid_layout(cores.len(), rect.width(), rect.height()) else {
+        core_bars(ui, rect, cpu);
+        return rect.height();
+    };
     let painter = ui.painter_at(rect);
     let font = FontId::monospace(12.0);
     // The temperature comes before the frequency when space is short.
@@ -618,6 +658,9 @@ fn memory(ui: &mut Ui, state: &GuiState) {
             label,
             ratio,
             &format!("{:>6} {:>4.0}%", format::bytes(bytes), ratio * 100.0),
+            // More is not worse for what is free or can be freed: one calm
+            // color instead of green to red.
+            (!matches!(label, "Used" | "Swap")).then_some(widgets::SPARE),
         );
     }
 }
@@ -633,8 +676,8 @@ pub fn ups_text(ups: &rigtop_core::snapshot::UpsStats) -> RichText {
     }
 }
 
-/// "Label  ■■■■■■■■  value" on one row.
-fn labeled_meter(ui: &mut Ui, label: &str, ratio: f32, value: &str) {
+/// "Label  ■■■■■■■■  value" on one row, in `color` or from green to red.
+fn labeled_meter(ui: &mut Ui, label: &str, ratio: f32, value: &str, color: Option<Color32>) {
     ui.horizontal(|ui| {
         ui.add_sized([56.0, ROW_HEIGHT], egui::Label::new(dim(label)));
         // Room for the whole value text; the meter takes what is left.
@@ -643,7 +686,10 @@ fn labeled_meter(ui: &mut Ui, label: &str, ratio: f32, value: &str) {
         let value_width = (value.chars().count() as f32 * glyph + 12.0).max(110.0);
         let width = (ui.available_width() - value_width).max(20.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
-        widgets::paint_meter(ui, rect, ratio);
+        match color {
+            Some(color) => widgets::paint_solid_meter(ui, rect, ratio, color),
+            None => widgets::paint_meter(ui, rect, ratio),
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(value));
     });
 }
@@ -782,6 +828,7 @@ fn gpus(ui: &mut Ui, state: &GuiState) {
             "util",
             util / 100.0,
             &format!(" {}{vram}", format::percent(gpu.utilization_percent)),
+            None,
         );
         if let (Some(used), Some(total), true) =
             (gpu.memory_used_bytes, gpu.memory_total_bytes, vram_row)
@@ -792,6 +839,7 @@ fn gpus(ui: &mut Ui, state: &GuiState) {
                 "vram",
                 ratio,
                 &format!("{}/{}", format::bytes(used), format::bytes(total)),
+                None,
             );
         }
         // Utilization history fills the rest of this GPU's share.
@@ -942,7 +990,8 @@ fn storage(ui: &mut Ui, state: &GuiState) {
                             WARN,
                         ));
                         if let Some(minutes) = sync.finish_minutes {
-                            ui.label(dim(format!("eta {minutes:.0}m")));
+                            let eta = format::hours_minutes((minutes * 60.0) as u64);
+                            ui.label(dim(format!("eta {eta}")));
                         }
                     }
                 });
@@ -1198,7 +1247,8 @@ fn network_title(ui: &mut Ui, state: &mut GuiState) {
             ui.label(colored(format!("err {errors}"), WARN))
                 .on_hover_text("receive and transmit errors in the last hour");
         }
-        egui::ComboBox::from_label("interface")
+        // The label goes left of the list (right-to-left layout).
+        let list = egui::ComboBox::from_id_salt("net_interface")
             .selected_text(&current)
             .show_ui(ui, |ui| {
                 for name in &names {
@@ -1206,7 +1256,10 @@ fn network_title(ui: &mut Ui, state: &mut GuiState) {
                         chosen = Some(name.clone());
                     }
                 }
-            });
+            })
+            .response;
+        let label = ui.label(dim("interface"));
+        list.labelled_by(label.id);
     });
     if let Some(name) = chosen {
         state.history.select_interface(&name);
@@ -1260,7 +1313,8 @@ fn network(ui: &mut Ui, state: &mut GuiState) {
     // Download on top, upload mirrored below, on a shared scale.
     let half = vec2(width, graphs_height / 2.0);
     let rx = widgets::area_graph(ui, half, &rx_samples, max, widgets::rx_color, false);
-    ui.painter().text(
+    widgets::text_over_graph(
+        ui,
         rx.rect.left_top(),
         egui::Align2::LEFT_TOP,
         format!(
@@ -1273,7 +1327,8 @@ fn network(ui: &mut Ui, state: &mut GuiState) {
         TEXT,
     );
     let tx = widgets::area_graph(ui, half, &tx_samples, max, widgets::tx_color, true);
-    ui.painter().text(
+    widgets::text_over_graph(
+        ui,
         tx.rect.left_bottom(),
         egui::Align2::LEFT_BOTTOM,
         format!(
@@ -1853,20 +1908,24 @@ mod tests {
     #[test]
     fn core_grid_falls_back_to_denser_cells() {
         // Tall enough: wide cells with meters, as few columns as rows allow.
-        let roomy = core_grid_layout(32, 810.0, 112.0);
+        let layout = |width, height| core_grid_layout(32, width, height).unwrap();
+        let roomy = layout(810.0, 112.0);
         assert!(roomy.meters && roomy.cell_width >= 150.0);
         assert_eq!((roomy.columns, roomy.rows), (5, 7));
         // Narrow and short: 150px cells need 11 rows; 110px cells fit.
-        let narrow = core_grid_layout(32, 600.0, 130.0);
+        let narrow = layout(600.0, 130.0);
         assert!(narrow.meters && narrow.rows <= 8, "{narrow:?}");
         // Very narrow: compact cells without meters.
-        let tiny = core_grid_layout(32, 420.0, 100.0);
+        let tiny = layout(420.0, 100.0);
         assert!(!tiny.meters && tiny.rows <= 6, "{tiny:?}");
         // Short as well: the tightest cells still fit all cores.
-        let squeezed = core_grid_layout(32, 455.0, 70.0);
+        let squeezed = layout(455.0, 70.0);
         assert!(
             squeezed.rows <= 4 && squeezed.cell_width >= 56.0,
             "{squeezed:?}"
         );
+        // No room for that either: a bar per core instead of a cut grid.
+        assert_eq!(core_grid_layout(32, 530.0, 50.0), None);
+        assert_eq!(core_grid_layout(128, 800.0, 112.0), None);
     }
 }

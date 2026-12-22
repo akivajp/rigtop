@@ -13,6 +13,32 @@ include breaking changes).
   `rigtop` and `rigtop-gui` ("500ms", "2s", ...), for launchers that cannot
   pass `--interval-ms`, which still takes precedence. Edits apply while
   rigtop runs. Durations in the configuration now take milliseconds (#16).
+- TUI: a storage box too short for its lines says how many are left out,
+  instead of dropping RAID arrays and ZFS pools silently.
+
+### Changed
+
+- Many CPU cores in little room are drawn as one bar per core (with the
+  core's readings on hover in the GUI). The GUI cut the last row of the core
+  grid in half; the TUI's CPU box could fill the terminal.
+- The memory meters of what is free or can be freed (Avail, Cached, ARC,
+  Free) have one calm color: they turned red the more memory was available.
+- The remaining time of an md resync is in hours and minutes ("eta 8h19m").
+- TUI: the process list of an overview box gets shorter (down to three) before
+  the sections below it are left out, so a low terminal still shows the disks
+  of a NAS.
+- TUI: names cut off in the process table end in "…"; the CPU graph keeps a
+  column away from the readings next to it; the hints in the tab bar are left
+  out whole when they do not fit.
+- GUI: the readings on top of the CPU and network graphs have a shade behind
+  them, the network interface's label is in front of its list, and "config…"
+  looks like the buttons next to it.
+- GUI: a host without a GPU has no empty GPU panel; the others take its room.
+
+### Fixed
+
+- TUI: without the CPU graph (e.g. 32 cores on 80 or 100 columns), the last
+  row of the core grid was missing, so every fifth or sixth core did not show.
 
 ### Security
 
