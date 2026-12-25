@@ -17,7 +17,7 @@ use rigtop_core::remote::RemoteSource;
 use rigtop_core::snooze::Snoozes;
 use rigtop_core::update::ReleaseChecker;
 use rigtop_core::view::{
-    AlertLog, ExitWatch, GraphSpan, MetricHistory, ProcessGroup, ProcessQuery, ProcessRow,
+    AlertLog, ExitWatch, Folds, GraphSpan, MetricHistory, ProcessGroup, ProcessQuery, ProcessRow,
     Severity, SortKey, group_sort, process_groups, process_rows,
 };
 use rigtop_core::worker::{Command, Event, Worker};
@@ -168,6 +168,8 @@ pub struct GuiState {
     pub show_kernel_threads: bool,
     /// Processes under their parents.
     pub tree: bool,
+    /// Processes folded in the tree, until rigtop quits.
+    pub folds: Folds,
     /// The per-container summary above the process table.
     pub show_containers: bool,
     /// Processes added up by name, over the tree.
@@ -274,6 +276,7 @@ impl GuiState {
             filter: String::new(),
             show_kernel_threads: false,
             tree: false,
+            folds: Folds::default(),
             show_containers: false,
             groups: false,
             open_group: None,
@@ -310,6 +313,7 @@ impl GuiState {
         match event {
             Event::Snapshot(snapshot) => {
                 self.history.record(&snapshot);
+                self.folds.follow(&snapshot);
                 self.snapshot = Some(*snapshot);
                 self.connection_error = None;
                 self.last_update = Some(Instant::now());
@@ -353,7 +357,8 @@ impl GuiState {
             descending: self.sort_descending,
             filter: &self.filter,
             show_kernel_threads: self.show_kernel_threads,
-            tree: self.tree && !self.groups,
+            tree: self.shows_tree(),
+            folds: Some(&self.folds),
             name: self.open_group.as_deref().filter(|_| self.groups),
         }
     }
@@ -364,6 +369,19 @@ impl GuiState {
             Some(snapshot) => process_rows(snapshot, &self.process_query()),
             None => Vec::new(),
         }
+    }
+
+    /// Whether the table shows processes under their parents.
+    pub fn shows_tree(&self) -> bool {
+        self.tree && !self.groups
+    }
+
+    /// How many processes are folded under the process `pid`.
+    pub fn hidden_under(&self, pid: u32) -> usize {
+        self.process_rows()
+            .iter()
+            .find(|r| r.info.pid == pid)
+            .map_or(0, ProcessRow::hidden)
     }
 
     /// Whether the table lists programs ([`GuiState::process_groups`])
@@ -2514,6 +2532,57 @@ mod tests {
         click_checkbox(&mut harness, "tree");
         let state = harness.state().primary();
         assert!(state.tree && !state.groups);
+    }
+
+    #[test]
+    fn the_tree_folds_and_adds_up() {
+        let mut harness = harness_with(family_snapshot());
+        harness.run();
+        assert!(harness.query_by_label("fold all").is_none(), "tree only");
+        click_checkbox(&mut harness, "tree");
+        assert_eq!(harness.query_all_by_label("worker").count(), 2);
+        harness.state_mut().primary_mut().selected_pid = Some(501);
+        harness.get_by_label("fold all").click();
+        harness.run();
+        harness.run();
+        assert_eq!(harness.query_all_by_label("worker").count(), 0);
+        assert!(harness.query_by_label(" +2").is_some());
+        assert!(harness.query_by_label("124.0").is_some(), "summed CPU");
+        assert!(harness.query_by_label("5 of 5").is_some());
+
+        // The menu acts on the one process, and says so.
+        harness.get_by_label("shell").click_secondary();
+        harness.run();
+        let note = "only this process, not the 2 folded under it";
+        assert!(harness.query_by_label(note).is_some());
+        harness.get_by_label("Terminate (SIGTERM)").click();
+        harness.run();
+        harness.run();
+        assert_eq!(
+            harness.state().primary().confirm.as_ref().map(|c| c.pid),
+            Some(500)
+        );
+        assert!(harness.query_by_label(note).is_some(), "in the question");
+        harness.get_by_label("cancel").click();
+        harness.run();
+        harness.run();
+
+        // The mark opens the one row.
+        harness.get_by_label(panels::FOLDED).click();
+        harness.run();
+        harness.run();
+        assert_eq!(harness.query_all_by_label("worker").count(), 2);
+        // A filter shows the tree unfolded, without marks to click.
+        for button in ["unfold all", "fold all"] {
+            harness.get_by_label(button).click();
+            harness.run();
+            harness.run();
+        }
+        assert_eq!(harness.query_all_by_label("worker").count(), 0);
+        harness.state_mut().primary_mut().filter = "worker".to_owned();
+        harness.run();
+        assert_eq!(harness.query_all_by_label("worker").count(), 2);
+        assert!(harness.query_by_label(panels::UNFOLDED).is_none());
     }
 
     #[test]

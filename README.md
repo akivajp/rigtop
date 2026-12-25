@@ -146,6 +146,7 @@ From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options
 | `←` `→` / `r` | change the sort column / reverse the order |
 | `/` | filter by name, command, user, container or pid (`Enter` keeps it, `Esc` clears it) |
 | `e` | tree view: processes under their parents, siblings in the sort order (a filter keeps the parents of what it finds) |
+| `Space` / `E` | in the tree, fold or unfold the selected process / all of them. A folded one is marked `▸ name +3` and shows what it and the 3 processes under it use together, also when sorting; `k`, `p`, `[` and the like still reach only that process itself. `E` leaves the first process (pid 1) open. A filter shows the tree unfolded, and folds last until rigtop quits |
 | `t` | show or hide kernel threads |
 | `v` | show or hide boxes of the host view: `m` memory, `g` GPU, `s` storage, `n` network, `p` processes (saved as `[tui] hidden_panels`), and `w` the widget column; the others take the room |
 | `Enter` | details of the selected process: its parents, user, container, start time, usage and whole command line (`Enter` or `Esc` closes) |
@@ -168,13 +169,13 @@ From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options
 
 With mouse support on, most terminals select text with Shift+drag.
 
-Totals of several processes count memory the processes share (libraries, for example) once for each of them, so they are more than the processes really take together. This goes for programs and containers, in the GUI as well.
+Totals of several processes count memory the processes share (libraries, for example) once for each of them, so they are more than the processes really take together. This goes for programs, containers and folded processes, in the GUI as well.
 
 ### GUI
 
 ![rigtop-gui: the same panels in a native window, with smooth graphs and meters, resizable and rearrangeable, here with the process tree, a libvirt virtual machine in the container column, and the interface's addresses](docs/images/rigtop-gui.png)
 
-Drag panel borders to resize and panel titles to rearrange. Click a column header to sort, tick "tree" to show processes under their parents, "by program" to add up the processes of the same name (click one to list its processes), "containers" for what each container uses (click one to list its processes), double-click a process (or right-click → "Details…") for its details, right-click a process to pause or resume it, change its priority, terminate or kill it (pausing and ending ask first) or for "Notify when it exits" (a desktop notification and an entry in the alert history; remote hosts need rigtop 0.19 or later), and pick the network interface from the list.
+Drag panel borders to resize and panel titles to rearrange. Click a column header to sort, tick "tree" to show processes under their parents (the triangle before a name folds what is under it into one row with the totals, "fold all" does so everywhere), "by program" to add up the processes of the same name (click one to list its processes), "containers" for what each container uses (click one to list its processes), double-click a process (or right-click → "Details…") for its details, right-click a process to pause or resume it, change its priority, terminate or kill it (pausing and ending ask first) or for "Notify when it exits" (a desktop notification and an entry in the alert history; remote hosts need rigtop 0.19 or later), and pick the network interface from the list.
 
 Zoom with Ctrl + mouse wheel, Ctrl + `+` / `-` / `0`, or the `A-` / `A+` buttons in the CPU panel title. The zoom level, the panel layout and the process list's sort, tree and checkboxes are restored on the next start (the process list's for every host); "panels…" shows or hides each panel (the others take the room), and "reset layout" brings back the default arrangement with every panel. The "graph" button next to them sets the time the graphs cover (fit to the width, or the last 1, 5, 15 minutes, 1, 6 or 24 hours), also restored on the next start. "alerts…" lists every host's alerts now, each with buttons to snooze it (1 hour, 1 day, until it clears), and their history as they appeared and cleared, kept between runs (in `~/.local/state/rigtop/`); it shows the number of new ones, in their color, until you look. A snoozed alert leaves the status dots, the cards and the notifications, also those of the TUI and `rigtop --watch` (they share the list), and is announced again if it is still there when the snooze ends. "sensors…" under the CPU cores (or a click on a sensor's name) opens a window listing every temperature and fan, to name or hide them; it saves `[sensors]` in the [configuration](#configuration) file.
 

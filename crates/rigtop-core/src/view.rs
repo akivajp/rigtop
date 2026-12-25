@@ -293,6 +293,16 @@ pub struct ProcessRow<'a> {
     /// In the tree view, the lines leading to the process ("│ ├ "), to be
     /// put before its name; empty otherwise.
     pub tree_prefix: String,
+    /// In the tree view, whether rows of processes under it follow.
+    pub has_children: bool,
+}
+
+impl ProcessRow<'_> {
+    /// How many processes are folded under this one (tree view); `usage`
+    /// then includes theirs.
+    pub fn hidden(&self) -> usize {
+        self.usage.processes.saturating_sub(1)
+    }
 }
 
 /// Graph histories of one host, updated from each snapshot.
@@ -2002,6 +2012,129 @@ pub fn process_groups(snapshot: &Snapshot, query: &ProcessQuery<'_>) -> Vec<Proc
     groups
 }
 
+/// The first process, the parent of nearly all others on Unix.
+const INIT_PID: u32 = 1;
+
+/// Which processes of the tree are folded: shown as one row, with what the
+/// processes under them use added to their own.
+///
+/// Folding is by pid. [`Folds::follow`] has to see every snapshot, to
+/// notice when a pid went to another process.
+#[derive(Debug, Clone, Default)]
+pub struct Folds {
+    /// Every process but the first one starts out folded.
+    all: bool,
+    /// Processes set the other way than `all` says, with when each was
+    /// last seen (the host's clock, milliseconds since the Unix epoch).
+    toggled: HashMap<u32, u64>,
+}
+
+impl Folds {
+    /// Whether the process `pid` is folded, if it has any under it.
+    pub fn is_folded(&self, pid: u32) -> bool {
+        (self.all && pid != INIT_PID) != self.toggled.contains_key(&pid)
+    }
+
+    /// Whether everything is unfolded.
+    pub fn is_empty(&self) -> bool {
+        !self.all && self.toggled.is_empty()
+    }
+
+    /// Folds or unfolds the process `pid` of `snapshot`.
+    pub fn toggle(&mut self, pid: u32, snapshot: &Snapshot) {
+        if self.toggled.remove(&pid).is_none() {
+            self.toggled.insert(pid, snapshot.timestamp_ms);
+        }
+    }
+
+    /// Folds every process, also ones to come, but the first one (pid 1),
+    /// which would leave a single row.
+    pub fn fold_all(&mut self) {
+        self.all = true;
+        self.toggled.clear();
+    }
+
+    /// Unfolds every process.
+    pub fn unfold_all(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether [`Folds::fold_all`] is in effect.
+    pub fn all(&self) -> bool {
+        self.all
+    }
+
+    /// Forgets the processes whose pid belongs to another one in
+    /// `snapshot`: one that started after the process was last seen.
+    /// Processes that are missing are kept, as a source may leave some out.
+    pub fn follow(&mut self, snapshot: &Snapshot) {
+        // Run times are whole seconds.
+        const ROUNDING_MS: u64 = 1000;
+        if self.toggled.is_empty() {
+            return;
+        }
+        for process in &snapshot.processes {
+            let Some(seen_ms) = self.toggled.get_mut(&process.pid) else {
+                continue;
+            };
+            let started_ms = snapshot
+                .timestamp_ms
+                .saturating_sub(process.run_time_secs.saturating_mul(1000));
+            if started_ms > seen_ms.saturating_add(ROUNDING_MS) {
+                self.toggled.remove(&process.pid);
+            } else {
+                *seen_ms = snapshot.timestamp_ms;
+            }
+        }
+    }
+}
+
+/// Says that an action on a folded process leaves out the `hidden` ones
+/// under it.
+pub fn folded_note(hidden: usize) -> String {
+    format!("only this process, not the {hidden} folded under it")
+}
+
+/// The row of a folded process's details with what its row adds up.
+pub fn folded_details(usage: &Usage) -> (&'static str, String) {
+    let hidden = usage.processes.saturating_sub(1);
+    let mut text = format!(
+        "{hidden} under it, together CPU {:.1}%, memory {}",
+        usage.cpu_percent,
+        format::bytes(usage.memory_bytes)
+    );
+    if let Some(vram) = usage.vram_bytes {
+        text.push_str(&format!(", {} VRAM", format::bytes(vram)));
+    }
+    ("Folded", text)
+}
+
+/// The row standing for the process `pid` in `rows`: its own, or that of
+/// the process it is folded under.
+pub fn row_of(snapshot: &Snapshot, rows: &[ProcessRow<'_>], pid: u32) -> Option<usize> {
+    if let Some(index) = rows.iter().position(|r| r.info.pid == pid) {
+        return Some(index);
+    }
+    if rows.iter().all(|r| r.hidden() == 0) {
+        return None;
+    }
+    let parents: HashMap<u32, Option<u32>> = snapshot
+        .processes
+        .iter()
+        .map(|p| (p.pid, p.parent_pid))
+        .collect();
+    let mut current = pid;
+    // Bounded in case of a loop in inconsistent data.
+    for _ in 0..parents.len() {
+        current = (*parents.get(&current)?)?;
+        if let Some(index) = rows.iter().position(|r| r.info.pid == current) {
+            // Shown and unfolded: `pid` is hidden for another reason.
+            return (rows[index].hidden() > 0).then_some(index);
+        }
+    }
+    None
+}
+
 /// How the process table is filtered and sorted.
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessQuery<'q> {
@@ -2016,6 +2149,9 @@ pub struct ProcessQuery<'q> {
     /// Children under their parents, siblings sorted by `sort_key`. A
     /// filter keeps the ancestors of what it matches.
     pub tree: bool,
+    /// Processes folded in the tree. A filter shows it unfolded, so that
+    /// what it finds is on the screen.
+    pub folds: Option<&'q Folds>,
     /// Only processes of exactly this name (one of [`process_groups`]).
     pub name: Option<&'q str>,
 }
@@ -2063,8 +2199,16 @@ pub fn process_rows<'a>(snapshot: &'a Snapshot, query: &ProcessQuery<'_>) -> Vec
             info,
             usage: Usage::of(info, gpu_usage.get(&info.pid)),
             tree_prefix: String::new(),
+            has_children: false,
         })
         .collect();
+    if query.tree
+        && filter.is_empty()
+        && let Some(folds) = query.folds.filter(|f| !f.is_empty())
+    {
+        // Before sorting: a folded process sorts by the sums it shows.
+        rows = fold(rows, folds);
+    }
 
     let key = query.sort_key;
     rows.sort_by(|a, b| {
@@ -2136,8 +2280,44 @@ fn roots_and_children(rows: &[ProcessRow<'_>]) -> (Vec<usize>, Vec<Vec<usize>>) 
     (roots, children)
 }
 
+/// Leaves out the rows under folded processes, whose usage is added to the
+/// row of the topmost folded one.
+fn fold<'a>(mut rows: Vec<ProcessRow<'a>>, folds: &Folds) -> Vec<ProcessRow<'a>> {
+    // By pid, so that a parent loop always folds under the same process.
+    rows.sort_by_key(|row| row.info.pid);
+    let (roots, children) = roots_and_children(&rows);
+    let mut visited = vec![false; rows.len()];
+    let mut hidden = vec![false; rows.len()];
+    for start in roots.into_iter().chain(0..rows.len()) {
+        let mut open = vec![start];
+        while let Some(i) = open.pop() {
+            if std::mem::replace(&mut visited[i], true) {
+                continue;
+            }
+            if !folds.is_folded(rows[i].info.pid) {
+                open.extend(&children[i]);
+                continue;
+            }
+            let mut under = children[i].clone();
+            while let Some(k) = under.pop() {
+                if std::mem::replace(&mut visited[k], true) {
+                    continue;
+                }
+                hidden[k] = true;
+                let usage = rows[k].usage;
+                rows[i].usage.add(&usage);
+                under.extend(&children[k]);
+            }
+        }
+    }
+    let mut hidden = hidden.into_iter();
+    rows.retain(|_| !hidden.next().unwrap_or(false));
+    rows
+}
+
 /// Reorders sorted `rows` depth-first under their parents, keeping the
-/// sorted order among siblings, and fills in [`ProcessRow::tree_prefix`].
+/// sorted order among siblings, and fills in [`ProcessRow::tree_prefix`]
+/// and [`ProcessRow::has_children`].
 /// Processes whose parent is not among the rows are roots.
 fn into_tree(rows: Vec<ProcessRow<'_>>) -> Vec<ProcessRow<'_>> {
     let (roots, children) = roots_and_children(&rows);
@@ -2170,6 +2350,7 @@ fn into_tree(rows: Vec<ProcessRow<'_>>) -> Vec<ProcessRow<'_>> {
         .filter_map(|(i, prefix)| {
             let mut row = rows[i].take()?;
             row.tree_prefix = prefix;
+            row.has_children = !children[i].is_empty();
             Some(row)
         })
         .collect()
@@ -2436,6 +2617,7 @@ mod tests {
             filter: "",
             show_kernel_threads: false,
             tree: false,
+            folds: None,
             name: None,
         }
     }
@@ -2703,6 +2885,196 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    fn folded(folds: &Folds, sort_key: SortKey) -> ProcessQuery<'_> {
+        ProcessQuery {
+            tree: true,
+            folds: Some(folds),
+            ..query(sort_key)
+        }
+    }
+
+    /// The rows of the tree: lines, name, and how many are folded under it.
+    fn tree_lines(snapshot: &Snapshot, query: &ProcessQuery) -> Vec<String> {
+        process_rows(snapshot, query)
+            .iter()
+            .map(|r| match r.hidden() {
+                0 => format!("{}{}", r.tree_prefix, r.info.name),
+                n => format!("{}{} +{n}", r.tree_prefix, r.info.name),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_folded_process_adds_up_what_is_under_it() {
+        let snapshot = family();
+        let mut folds = Folds::default();
+        folds.toggle(11, &snapshot);
+        assert_eq!(
+            tree_lines(&snapshot, &folded(&folds, SortKey::Cpu)),
+            ["init", "├ cron", "└ shell", "  ├ make +2", "  └ vi"]
+        );
+        let rows = process_rows(&snapshot, &folded(&folds, SortKey::Cpu));
+        let make = &rows[3];
+        assert_eq!(make.info.pid, 11, "still the process itself");
+        assert_eq!(make.usage.cpu_percent, 172.0);
+        assert_eq!(make.usage.memory_bytes, 930 << 20);
+        assert_eq!(make.usage.threads, Some(6));
+        assert_eq!(make.usage.disk_rate(), 3000.0);
+        assert_eq!(make.usage.gpu_percent, Some(70.0));
+        assert_eq!(make.usage.vram_bytes, Some(1 << 30));
+        assert!(!make.has_children && rows[2].has_children);
+        assert_eq!(rows[2].usage.cpu_percent, 1.0, "open ones show their own");
+
+        // Folded further up, everything adds up there, and the row sorts by
+        // the sum it shows (the shell itself uses less than cron).
+        folds.toggle(10, &snapshot);
+        assert_eq!(
+            tree_lines(&snapshot, &folded(&folds, SortKey::Cpu)),
+            ["init", "├ shell +4", "└ cron"]
+        );
+        // Opening it again finds what was folded below as it was.
+        folds.toggle(10, &snapshot);
+        assert_eq!(
+            tree_lines(&snapshot, &folded(&folds, SortKey::Cpu)).len(),
+            5
+        );
+        // Folding a process with nothing under it changes nothing.
+        folds.toggle(20, &snapshot);
+        assert_eq!(
+            tree_lines(&snapshot, &folded(&folds, SortKey::Cpu)).len(),
+            5
+        );
+        // The list has no folds.
+        let list = ProcessQuery {
+            tree: false,
+            ..folded(&folds, SortKey::Cpu)
+        };
+        assert_eq!(process_rows(&snapshot, &list).len(), 7);
+    }
+
+    #[test]
+    fn a_filter_shows_the_tree_unfolded() {
+        let snapshot = family();
+        let mut folds = Folds::default();
+        folds.toggle(10, &snapshot);
+        let filtered = ProcessQuery {
+            tree: true,
+            folds: Some(&folds),
+            filter: "make",
+            ..query(SortKey::Cpu)
+        };
+        assert_eq!(
+            tree_lines(&snapshot, &filtered),
+            ["init", "└ shell", "  └ make"]
+        );
+    }
+
+    #[test]
+    fn folding_all_leaves_the_children_of_init() {
+        let mut snapshot = family();
+        // Not under init, and a parent loop.
+        snapshot.processes.extend([
+            process(30, "orphan", 0.0, false),
+            ProcessInfo {
+                parent_pid: Some(30),
+                ..process(31, "child", 0.0, false)
+            },
+            ProcessInfo {
+                parent_pid: Some(41),
+                ..process(40, "loop-a", 0.0, false)
+            },
+            ProcessInfo {
+                parent_pid: Some(40),
+                ..process(41, "loop-b", 0.0, false)
+            },
+        ]);
+        let mut folds = Folds::default();
+        folds.fold_all();
+        assert_eq!(
+            tree_lines(&snapshot, &folded(&folds, SortKey::Pid)),
+            ["init", "├ shell +4", "└ cron", "orphan +1", "loop-a +1"]
+        );
+        // One can be opened, and the first one folded as well.
+        folds.toggle(10, &snapshot);
+        assert_eq!(
+            tree_lines(&snapshot, &folded(&folds, SortKey::Pid))[1..4],
+            ["├ shell", "│ ├ make +2", "│ └ vi"]
+        );
+        folds.toggle(1, &snapshot);
+        assert_eq!(
+            tree_lines(&snapshot, &folded(&folds, SortKey::Pid))[0],
+            "init +6"
+        );
+        folds.unfold_all();
+        assert_eq!(
+            process_rows(&snapshot, &folded(&folds, SortKey::Pid)).len(),
+            11
+        );
+    }
+
+    #[test]
+    fn a_reused_pid_is_not_folded() {
+        let mut snapshot = family();
+        let mut folds = Folds::default();
+        folds.toggle(11, &snapshot);
+        let later = |snapshot: &mut Snapshot, secs: u64| {
+            snapshot.timestamp_ms += secs * 1000;
+            for process in &mut snapshot.processes {
+                process.run_time_secs += secs;
+            }
+        };
+        later(&mut snapshot, 60);
+        folds.follow(&snapshot);
+        assert!(folds.is_folded(11));
+        // Left out of a snapshot (a host in the overview sends only its
+        // busiest processes), then back.
+        let mut some = snapshot.clone();
+        some.processes.retain(|p| p.pid != 11);
+        later(&mut some, 60);
+        folds.follow(&some);
+        later(&mut snapshot, 120);
+        folds.follow(&snapshot);
+        assert!(folds.is_folded(11), "the same process");
+        // The host's clock was set back, then forward: still the same.
+        for clock in [500_000, 2_000_000] {
+            snapshot.timestamp_ms = clock;
+            snapshot.processes[2].run_time_secs = 1600;
+            folds.follow(&snapshot);
+            assert!(folds.is_folded(11), "clock at {clock}");
+        }
+        // Another process with that pid, started 10 s ago.
+        later(&mut snapshot, 60);
+        snapshot.processes[2].run_time_secs = 10;
+        folds.follow(&snapshot);
+        assert!(!folds.is_folded(11));
+    }
+
+    #[test]
+    fn a_folded_process_stands_for_those_under_it() {
+        let snapshot = family();
+        let mut folds = Folds::default();
+        folds.toggle(11, &snapshot);
+        let tree = ProcessQuery {
+            tree: true,
+            folds: Some(&folds),
+            ..query(SortKey::Pid)
+        };
+        let rows = process_rows(&snapshot, &tree);
+        let stands = |pid| row_of(&snapshot, &rows, pid).map(|i| rows[i].info.pid);
+        assert_eq!(stands(14), Some(14));
+        assert_eq!(stands(13), Some(11));
+        assert_eq!(stands(999), None, "gone");
+        // Missing without being folded (here: another name asked for).
+        let named = process_rows(
+            &snapshot,
+            &ProcessQuery {
+                name: Some("shell"),
+                ..tree
+            },
+        );
+        assert_eq!(row_of(&snapshot, &named, 13), None);
     }
 
     #[test]

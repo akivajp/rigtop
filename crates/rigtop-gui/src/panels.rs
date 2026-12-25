@@ -144,7 +144,10 @@ pub fn title_extras(ui: &mut Ui, pane: Pane, state: &mut GuiState) {
                 let shown: usize = groups.iter().map(|g| g.usage.processes).sum();
                 format!("{} programs, {shown} of {total}", groups.len())
             } else {
-                format!("{} of {total}", state.process_rows().len())
+                // Including those folded away.
+                let rows = state.process_rows();
+                let shown: usize = rows.iter().map(|r| r.usage.processes).sum();
+                format!("{shown} of {total}")
             };
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(dim(count));
@@ -1433,6 +1436,10 @@ const PROC_COLUMNS: [(&str, Option<SortKey>, Option<f32>); 11] = [
     ("VRAM", Some(SortKey::Vram), Some(64.0)),
 ];
 
+/// Before a process of the tree with others under it: folded or not.
+pub const FOLDED: &str = "▸";
+pub const UNFOLDED: &str = "▾";
+
 /// The command column is only worth showing with at least this much room.
 const COMMAND_MIN_WIDTH: f32 = 120.0;
 /// Columns given up first when the table is too narrow; Pid, Program, Mem
@@ -1670,7 +1677,7 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
                 .desired_width((panel_width * 0.35).clamp(80.0, 220.0)),
         );
         // One or the other; the tree comes back after the programs.
-        let mut tree = state.tree && !state.groups;
+        let mut tree = state.shows_tree();
         if ui
             .checkbox(&mut tree, "tree")
             .on_hover_text("show processes under their parents")
@@ -1678,6 +1685,31 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
         {
             state.tree = tree;
             state.groups = false;
+        }
+        if state.shows_tree() {
+            // One button, so that the row does not change its length.
+            let (text, hint) = if state.folds.is_empty() {
+                (
+                    "fold all",
+                    "one row for each process the first one started, \
+                     adding up those under it",
+                )
+            } else {
+                ("unfold all", "show every process again")
+            };
+            let button = egui::Button::new(dim(text)).frame(false);
+            if ui
+                .add_enabled(state.filter.is_empty(), button)
+                .on_hover_text(hint)
+                .on_disabled_hover_text("a filter shows the tree unfolded")
+                .clicked()
+            {
+                if state.folds.is_empty() {
+                    state.folds.fold_all();
+                } else {
+                    state.folds.unfold_all();
+                }
+            }
         }
         if ui
             .checkbox(&mut state.groups, "by program")
@@ -1730,7 +1762,9 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
             ui.label(colored(name, widgets::PROC_TITLE));
         });
     }
-    let show_tree = state.tree && !state.groups;
+    let show_tree = state.shows_tree();
+    // A filter shows the tree unfolded.
+    let foldable = show_tree && state.filter.is_empty();
 
     let has_gpus = state.snapshot.as_ref().is_some_and(|s| !s.gpus.is_empty());
     // Thread counts are not available everywhere (e.g. Windows).
@@ -1785,9 +1819,14 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
     let mut send: Option<(u32, ProcessSignal)> = None;
     let mut details = None;
     let mut watch = None;
+    let mut fold = None;
     // Rows are computed once per frame; the closures below only read them.
     let rows = state.process_rows();
-    let (sort, selected_pid) = (state.shown_sort(), state.selected_pid);
+    let sort = state.shown_sort();
+    // The row of the selected process, or of the one it is folded under.
+    let selected = state
+        .selected_pid
+        .and_then(|pid| view::row_of(state.snapshot.as_ref()?, &rows, pid));
     table
         .header(ROW_HEIGHT + 4.0, |mut header| {
             for (name, key, _) in &columns {
@@ -1803,7 +1842,8 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
                 let process = &rows[row.index()];
                 let p = process.info;
                 let usage = &process.usage;
-                row.set_selected(selected_pid == Some(p.pid));
+                let hidden = process.hidden();
+                row.set_selected(selected == Some(row.index()));
                 for (name, _, _) in &columns {
                     row.col(|ui| {
                         match *name {
@@ -1813,12 +1853,33 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
                                 if !process.tree_prefix.is_empty() {
                                     ui.label(dim(&process.tree_prefix));
                                 }
+                                if foldable && (hidden > 0 || process.has_children) {
+                                    let (mark, hint) = if hidden > 0 {
+                                        (colored(FOLDED, widgets::PROC_TITLE), "unfold")
+                                    } else {
+                                        (dim(UNFOLDED), "fold: one row with the sums")
+                                    };
+                                    let mark = egui::Label::new(mark)
+                                        .selectable(false)
+                                        .sense(Sense::click());
+                                    if ui.add(mark).on_hover_text(hint).clicked() {
+                                        fold = Some(p.pid);
+                                    }
+                                    ui.add_space(4.0);
+                                }
                                 let name = if state.exit_watch.contains(p.pid) {
                                     ui.label(colored(&p.name, WARN))
                                         .on_hover_text("you will be notified when it exits")
                                 } else {
                                     ui.label(&p.name)
                                 };
+                                if hidden > 0 {
+                                    ui.label(colored(format!(" +{hidden}"), widgets::PROC_TITLE))
+                                        .on_hover_text(format!(
+                                            "{hidden} processes folded under it, \
+                                             added to what this row shows"
+                                        ));
+                                }
                                 if rigtop_core::view::is_stopped(p) {
                                     ui.label(colored(" stopped", WARN))
                                         .on_hover_text("paused; resume from the menu");
@@ -1848,6 +1909,9 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
                 }
                 response.context_menu(|ui| {
                     ui.label(dim(format!("{} ({})", p.name, p.pid)));
+                    if hidden > 0 {
+                        ui.label(colored(view::folded_note(hidden), WARN));
+                    }
                     ui.separator();
                     if ui.button("Details…").clicked() {
                         details = Some(p.pid);
@@ -1907,6 +1971,11 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
         state.selected_pid = Some(pid);
         state.details_pid = Some(pid);
     }
+    if let Some(pid) = fold
+        && let Some(snapshot) = &state.snapshot
+    {
+        state.folds.toggle(pid, snapshot);
+    }
     if let Some(pid) = watch {
         state.toggle_exit_watch(pid);
     }
@@ -1930,6 +1999,10 @@ pub fn details_window(ctx: &egui::Context, state: &mut GuiState) {
         let mut rows = view::process_details(s, pid, std::time::SystemTime::now())?;
         if state.exit_watch.contains(pid) {
             rows.push(("On exit", exit_watch_text(state.exit_watch.state(s, pid))));
+        }
+        let listed = state.process_rows();
+        if let Some(row) = listed.iter().find(|r| r.info.pid == pid && r.hidden() > 0) {
+            rows.push(view::folded_details(&row.usage));
         }
         Some(rows)
     });
@@ -1980,6 +2053,7 @@ pub fn confirm_dialog(ctx: &egui::Context, state: &mut GuiState) {
     let Some(confirm) = state.confirm.clone() else {
         return;
     };
+    let hidden = state.hidden_under(confirm.pid);
     let mut decision = None;
     let modal = egui::Modal::new(egui::Id::unique("confirm_signal")).show(ctx, |ui| {
         ui.set_width(380.0);
@@ -1989,6 +2063,9 @@ pub fn confirm_dialog(ctx: &egui::Context, state: &mut GuiState) {
         ));
         ui.add_space(6.0);
         ui.label(format!("Process {} ({})", confirm.pid, confirm.name));
+        if hidden > 0 {
+            ui.label(colored(view::folded_note(hidden), WARN));
+        }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if ui

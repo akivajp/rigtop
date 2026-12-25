@@ -207,6 +207,7 @@ fn draw_screen(
             confirm.pid,
             &confirm.name,
             signal_name(confirm.signal),
+            app.hidden_under(confirm.pid),
         );
     }
     hit
@@ -375,6 +376,7 @@ const HELP: [(&str, &[HelpKey]); 3] = [
             ("/ f", "filter (Enter keeps, Esc)", KeyScope::Host),
             ("Enter", "process details", KeyScope::Host),
             ("e", "tree view", KeyScope::Host),
+            ("Space E", "fold one / all (tree)", KeyScope::Host),
             ("t", "kernel threads", KeyScope::Host),
             ("G", "totals per program", KeyScope::Host),
             ("C", "per-container usage", KeyScope::Host),
@@ -2247,7 +2249,7 @@ type GroupColumn = (&'static str, Option<SortKey>, u16);
 /// always, then the others as space allows.
 fn group_columns(width: u16, has: Optional) -> Vec<GroupColumn> {
     /// Program takes the remaining width, but at least this much.
-    const PROGRAM_WIDTH: u16 = 15;
+    const PROGRAM_WIDTH: u16 = 13;
     let mut columns: Vec<GroupColumn> = vec![
         ("Program", Some(SortKey::Name), PROGRAM_WIDTH),
         ("Procs", None, 5),
@@ -2356,12 +2358,17 @@ fn draw_processes(
     state: &mut TableState,
 ) -> ProcTableHit {
     let rows = app.process_rows();
+    let tree = app.shows_tree();
+    // Including those folded away.
+    let shown: usize = rows.iter().map(|r| r.usage.processes).sum();
     let block = process_block(
         app,
-        format!("{} of {}", rows.len(), snapshot.process_count),
+        format!("{shown} of {}", snapshot.process_count),
         &[
             " ? help",
             "  ↑↓ select",
+            if tree { "  Space fold" } else { "" },
+            if tree { "  E fold all" } else { "" },
             "  Enter details",
             "  x notify on exit",
             "  p pause",
@@ -2384,7 +2391,6 @@ fn draw_processes(
         ],
         area.width,
     );
-    let tree = app.tree && !app.groups;
     let columns = process_columns(area.width.saturating_sub(2), Optional::of(snapshot), tree);
     let widths: Vec<Constraint> = columns.iter().map(|c| c.constraint(tree)).collect();
     let column_rects = split_columns(&widths, area);
@@ -2410,17 +2416,26 @@ fn draw_processes(
                             ""
                         };
                         let prefix = dim(row.tree_prefix.clone());
-                        let room = width_of(ProcColumn::Program)
-                            .saturating_sub(prefix.width() + stopped.len());
+                        // Folded, with how many processes are under it.
+                        let (mark, count) = match row.hidden() {
+                            0 => ("", String::new()),
+                            hidden => ("▸ ", format!(" +{hidden}")),
+                        };
+                        let mark = colored(mark, PROC_TITLE);
+                        let room = width_of(ProcColumn::Program).saturating_sub(
+                            prefix.width() + mark.width() + count.len() + stopped.len(),
+                        );
                         let name = format::truncate(&p.name, room);
                         Cell::from(Line::from(vec![
                             prefix,
+                            mark,
                             // Watched for its exit (`x`).
                             if app.exit_watch.contains(p.pid) {
                                 colored(name, WARN)
                             } else {
                                 Span::raw(name)
                             },
+                            colored(count, PROC_TITLE),
                             colored(stopped, WARN),
                         ]))
                     }
@@ -2642,6 +2657,10 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App, snapshot: &Snapshot, p
                 let state = app.exit_watch.state(snapshot, pid);
                 rows.push(("On exit", exit_watch_text(state)));
             }
+            let listed = app.process_rows();
+            if let Some(row) = listed.iter().find(|r| r.info.pid == pid && r.hidden() > 0) {
+                rows.push(rigtop_core::view::folded_details(&row.usage));
+            }
             rows
         },
     );
@@ -2681,7 +2700,8 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App, snapshot: &Snapshot, p
     );
 }
 
-fn draw_confirm(frame: &mut Frame, area: Rect, pid: u32, name: &str, signal: &str) {
+/// Asks before a signal is sent; `hidden` processes are folded under `pid`.
+fn draw_confirm(frame: &mut Frame, area: Rect, pid: u32, name: &str, signal: &str, hidden: usize) {
     let width = 52.min(area.width);
     let height = 5.min(area.height);
     let rect = Rect {
@@ -2697,7 +2717,10 @@ fn draw_confirm(frame: &mut Frame, area: Rect, pid: u32, name: &str, signal: &st
             colored(format!("{pid} ({name})"), Color::White),
             Span::raw("?"),
         ]),
-        Line::from(""),
+        match hidden {
+            0 => Line::from(""),
+            _ => Line::from(colored(rigtop_core::view::folded_note(hidden), WARN)),
+        },
         Line::from(dim("y: send    any other key: cancel")),
     ];
     frame.render_widget(Clear, rect);
@@ -3297,6 +3320,44 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_process_says_how_many_are_under_it() {
+        let mut app = App::new(Config::default(), Duration::from_secs(1));
+        let mut snapshot = sample_snapshot();
+        snapshot.processes.extend((1..=12).map(|i| ProcessInfo {
+            pid: 5000 + i,
+            parent_pid: Some(4242),
+            name: "worker".to_owned(),
+            cpu_percent: 1.0,
+            ..Default::default()
+        }));
+        snapshot.process_count = 13;
+        app.apply(Event::Snapshot(Box::new(snapshot)));
+        app.tree = true;
+        app.folds.fold_all();
+        app.selected_pid = Some(4242);
+        let screen = render(&mut app, 160, 50);
+        assert!(screen.contains("▸ python +12"), "{screen}");
+        assert!(screen.contains("111.0"), "the sum: {screen}");
+        assert!(screen.contains("13 of 13"), "{screen}");
+        // What is about to be ended, and what is not.
+        app.confirm = Some(super::super::app::ConfirmSignal {
+            pid: 4242,
+            name: "python".to_owned(),
+            signal: rigtop_core::ProcessSignal::Kill,
+        });
+        app.details = true;
+        let screen = render(&mut app, 160, 50);
+        assert!(
+            screen.contains("only this process, not the 12 folded under it"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("12 under it, together CPU 111.0%"),
+            "{screen}"
+        );
+    }
+
+    #[test]
     fn programs_show_their_totals() {
         let mut app = App::new(Config::default(), Duration::from_secs(1));
         let mut snapshot = sample_snapshot();
@@ -3322,6 +3383,9 @@ mod tests {
         let keys: Vec<_> = hit.columns.iter().map(|c| c.2).collect();
         assert_eq!(keys[0], Some(SortKey::Name));
         assert!(keys.contains(&Some(SortKey::Vram)) && !keys.contains(&Some(SortKey::Pid)));
+        // How many stays also on an 80-column terminal.
+        let narrow = render(&mut app, 80, 24);
+        assert!(narrow.contains("Procs"), "{narrow}");
         // Its processes, with a way back.
         app.open_group = Some("worker".to_owned());
         let screen = render(&mut app, 160, 50);

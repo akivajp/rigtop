@@ -10,8 +10,8 @@ use ratatui::layout::{Position, Rect};
 use ratatui::widgets::TableState;
 use rigtop_core::config::ProcessView;
 use rigtop_core::view::{
-    self, ExitWatch, GraphSpan, MetricHistory, ProcessGroup, ProcessQuery, ProcessRow, Severity,
-    SortKey,
+    self, ExitWatch, Folds, GraphSpan, MetricHistory, ProcessGroup, ProcessQuery, ProcessRow,
+    Severity, SortKey,
 };
 use rigtop_core::worker::{Command, Event};
 use rigtop_core::{Config, ProcessSignal, Snapshot};
@@ -54,6 +54,8 @@ pub struct App {
     pub show_kernel_threads: bool,
     /// Processes under their parents (`e`).
     pub tree: bool,
+    /// Processes folded in the tree (`Space`, `E`), until rigtop quits.
+    pub folds: Folds,
     /// The per-container summary above the process table (`C`).
     pub show_containers: bool,
     /// Processes added up by name (`G`), over the tree.
@@ -119,6 +121,7 @@ impl App {
             sort_descending: view.descending,
             show_kernel_threads: view.kernel_threads,
             tree: view.tree,
+            folds: Folds::default(),
             show_containers: view.containers,
             groups: view.groups,
             open_group: None,
@@ -165,7 +168,13 @@ impl App {
             } => {
                 let name = rigtop_core::view::action_text(signal);
                 match result {
-                    Ok(()) => self.set_status(format!("sent {name} to {pid}")),
+                    Ok(()) => {
+                        let note = match self.hidden_under(pid) {
+                            0 => String::new(),
+                            hidden => format!(" ({})", view::folded_note(hidden)),
+                        };
+                        self.set_status(format!("sent {name} to {pid}{note}"));
+                    }
                     Err(err) => self.set_status(format!("failed: {err}")),
                 }
             }
@@ -181,6 +190,7 @@ impl App {
 
     fn apply_snapshot(&mut self, snapshot: Snapshot) {
         self.history.record(&snapshot);
+        self.folds.follow(&snapshot);
         self.snapshot = Some(snapshot);
         self.connection_error = None;
         self.last_update = Some(Instant::now());
@@ -216,7 +226,8 @@ impl App {
             descending: self.sort_descending,
             filter: &self.filter,
             show_kernel_threads: self.show_kernel_threads,
-            tree: self.tree && !self.groups,
+            tree: self.shows_tree(),
+            folds: Some(&self.folds),
             name: self.open_group.as_deref().filter(|_| self.groups),
         }
     }
@@ -227,6 +238,19 @@ impl App {
             Some(snapshot) => view::process_rows(snapshot, &self.process_query()),
             None => Vec::new(),
         }
+    }
+
+    /// Whether the table shows processes under their parents.
+    pub fn shows_tree(&self) -> bool {
+        self.tree && !self.groups
+    }
+
+    /// How many processes are folded under the process `pid`.
+    pub fn hidden_under(&self, pid: u32) -> usize {
+        self.process_rows()
+            .iter()
+            .find(|r| r.info.pid == pid)
+            .map_or(0, ProcessRow::hidden)
     }
 
     /// Whether the table lists programs ([`App::process_groups`]) rather
@@ -292,18 +316,59 @@ impl App {
                 .select(self.selected_group.is_some().then_some(index));
             return;
         }
-        let pids: Vec<u32> = self.process_rows().iter().map(|r| r.info.pid).collect();
-        if pids.is_empty() {
+        let rows = self.process_rows();
+        if rows.is_empty() {
             self.table_state.select(None);
             return;
         }
         let index = self
             .selected_pid
-            .and_then(|pid| pids.iter().position(|p| *p == pid))
+            // Folded away: the process it is folded under, whose row is the
+            // one highlighted and thus the one keys must act on.
+            .and_then(|pid| view::row_of(self.snapshot.as_ref()?, &rows, pid))
             // The selected process exited: keep the cursor at the same row.
-            .unwrap_or_else(|| self.table_state.selected().unwrap_or(0).min(pids.len() - 1));
+            .unwrap_or_else(|| self.table_state.selected().unwrap_or(0).min(rows.len() - 1));
+        let pid = rows[index].info.pid;
         self.table_state.select(Some(index));
-        self.selected_pid = Some(pids[index]);
+        self.selected_pid = Some(pid);
+    }
+
+    /// Folds or unfolds the selected process of the tree, or (`all`) every
+    /// one.
+    fn fold(&mut self, all: bool) {
+        if !self.shows_tree() {
+            self.set_status("folding needs the tree view (e)".to_owned());
+            return;
+        }
+        if !self.filter.is_empty() {
+            self.set_status("a filter shows the tree unfolded (Esc clears it)".to_owned());
+            return;
+        }
+        if all {
+            let status = if self.folds.all() {
+                self.folds.unfold_all();
+                "everything unfolded"
+            } else {
+                self.folds.fold_all();
+                "everything folded"
+            };
+            self.set_status(status.to_owned());
+        } else {
+            self.sync_selection();
+            let rows = self.process_rows();
+            let Some(row) = rows.iter().find(|r| Some(r.info.pid) == self.selected_pid) else {
+                return;
+            };
+            let (pid, name) = (row.info.pid, row.info.name.clone());
+            if !row.has_children && row.hidden() == 0 {
+                self.set_status(format!("no processes under {name}"));
+                return;
+            }
+            if let Some(snapshot) = &self.snapshot {
+                self.folds.toggle(pid, snapshot);
+            }
+        }
+        self.sync_selection();
     }
 
     /// Handles a key press and returns a command for the worker, if any.
@@ -355,7 +420,7 @@ impl App {
         {
             // One key must not reach many processes; nor may it reach the
             // one that was selected before, out of sight.
-            self.set_status("that works on one process: Enter lists them".to_owned());
+            self.set_status("Enter, then pick one process".to_owned());
             return None;
         }
         let rows_len = self.row_count();
@@ -413,6 +478,8 @@ impl App {
                 self.open_group = None;
                 self.set_status(if self.tree { "tree view" } else { "list view" }.to_owned());
             }
+            KeyCode::Char(' ') => self.fold(false),
+            KeyCode::Char('E') => self.fold(true),
             KeyCode::Char('n') => self.cycle_interface(),
             KeyCode::Char('i') => {
                 self.show_addresses = !self.show_addresses;
@@ -978,6 +1045,121 @@ mod tests {
         app.handle_key(key(KeyCode::Left));
         app.handle_key(key(KeyCode::Left));
         assert_eq!(app.shown_sort(), (SortKey::Vram, true), "wraps around");
+    }
+
+    /// init (1) > shell (10) > make (11) > cc (12); init > cron (20).
+    fn family() -> App {
+        let child = |pid, parent, name: &str, cpu| ProcessInfo {
+            parent_pid: Some(parent),
+            run_time_secs: 100,
+            ..process(pid, name, cpu, false)
+        };
+        let mut app = app_with(vec![
+            process(1, "init", 0.0, false),
+            child(10, 1, "shell", 5.0),
+            child(11, 10, "make", 1.0),
+            child(12, 11, "cc", 90.0),
+            child(20, 1, "cron", 3.0),
+        ]);
+        app.handle_key(key(KeyCode::Char('e')));
+        app
+    }
+
+    #[test]
+    fn space_folds_the_selected_process() {
+        let mut app = family();
+        assert_eq!(pids(&app), [1, 10, 11, 12, 20]);
+        app.selected_pid = Some(10);
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(pids(&app), [1, 10, 20]);
+        assert_eq!(app.hidden_under(10), 2);
+        assert_eq!(app.process_rows()[1].usage.cpu_percent, 96.0);
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(pids(&app), [1, 10, 11, 12, 20]);
+        // Nothing to fold.
+        app.selected_pid = Some(20);
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(app.status(), Some("no processes under cron"));
+        // Not in the list; in the filter a space is a space.
+        app.handle_key(key(KeyCode::Char('e')));
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert!(app.folds.is_empty());
+        app.handle_key(key(KeyCode::Char('/')));
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(app.filter, " ");
+    }
+
+    #[test]
+    fn capital_e_folds_and_unfolds_everything() {
+        let mut app = family();
+        app.selected_pid = Some(12);
+        app.handle_key(key(KeyCode::Char('E')));
+        assert_eq!(pids(&app), [1, 10, 20]);
+        assert_eq!(app.selected_pid, Some(10), "what cc is folded under");
+        // Opened one at a time, then all at once.
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(pids(&app), [1, 10, 11, 20]);
+        app.handle_key(key(KeyCode::Char('E')));
+        assert_eq!(pids(&app), [1, 10, 11, 12, 20]);
+    }
+
+    #[test]
+    fn a_folded_selection_moves_to_the_row_on_the_screen() {
+        let mut app = family();
+        app.selected_pid = Some(10);
+        app.handle_key(key(KeyCode::Char(' ')));
+        // Chosen in the list, where nothing is folded, then the tree again.
+        app.handle_key(key(KeyCode::Char('e')));
+        app.selected_pid = Some(12);
+        app.sync_selection();
+        assert_eq!(app.selected_pid, Some(12));
+        app.handle_key(key(KeyCode::Char('e')));
+        app.sync_selection();
+        assert_eq!(app.selected_pid, Some(10));
+        assert_eq!(app.table_state.selected(), Some(1));
+
+        // Keys act on that process alone, and say so.
+        app.handle_key(key(KeyCode::Char('k')));
+        assert_eq!(app.confirm.as_ref().map(|c| c.pid), Some(10));
+        let sent = app.handle_key(key(KeyCode::Char('y')));
+        assert!(matches!(sent, Some(Command::Signal { pid: 10, .. })));
+        app.apply(Event::SignalResult {
+            pid: 10,
+            signal: ProcessSignal::Terminate,
+            result: Ok(()),
+        });
+        assert_eq!(
+            app.status(),
+            Some("sent SIGTERM to 10 (only this process, not the 2 folded under it)")
+        );
+    }
+
+    #[test]
+    fn a_filter_finds_folded_processes() {
+        let mut app = family();
+        app.handle_key(key(KeyCode::Char('E')));
+        app.filter = "cc".to_owned();
+        assert_eq!(pids(&app), [1, 10, 11, 12]);
+        app.selected_pid = Some(12);
+        // Folding waits until the filter is gone.
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert!(app.status().is_some_and(|s| s.contains("filter")));
+        app.handle_key(key(KeyCode::Esc));
+        app.sync_selection();
+        assert_eq!(pids(&app), [1, 10, 20], "folded as before");
+        assert_eq!(app.selected_pid, Some(10));
+    }
+
+    #[test]
+    fn a_new_process_with_a_folded_pid_is_open() {
+        let mut app = family();
+        app.selected_pid = Some(10);
+        app.handle_key(key(KeyCode::Char(' ')));
+        let mut snapshot = app.snapshot.clone().unwrap();
+        snapshot.timestamp_ms = 60_000;
+        snapshot.processes[1].run_time_secs = 5;
+        app.apply(Event::Snapshot(Box::new(snapshot)));
+        assert_eq!(pids(&app).len(), 5);
     }
 
     #[test]

@@ -12,6 +12,10 @@ include breaking changes).
 - Processes added up by program, i.e. by name (`G` in the TUI, "by program" in
   the GUI): how many, CPU, memory, disk, GPU and VRAM. `Enter` or a click lists
   the processes of one. Kept as `[tui] groups`.
+- The process tree folds: `Space` for the selected process and `E` for all in
+  the TUI, the triangles and "fold all" in the GUI. A folded process shows
+  what it and the processes under it use together, and how many those are;
+  ending, pausing and renicing still reach only the process itself.
 
 ### Fixed
 
