@@ -25,6 +25,8 @@ include breaking changes).
 - Saving settings (`v` and the process table in the TUI, hosts and sensors in
   the GUI) replaced a symlinked `config.toml` (dotfiles) with a plain file,
   and made a private one readable by others.
+- Updating rigtop on a host (`u`) where Homebrew installed it replaced
+  Homebrew's link instead of pointing to `brew upgrade rigtop`.
 
 ## [0.39.0] - 2026-12-23
 

@@ -114,7 +114,10 @@ if [ -z "$bin" ] || [ ! -e "$bin" ]; then
     echo "rigtop update: rigtop not found on this host" >&2
     exit 1
 fi
-case "$bin" in
+# A link on the PATH (Homebrew's bin has only those) says less than what it
+# points to.
+real=$(readlink -f "$bin" 2>/dev/null || readlink "$bin" 2>/dev/null || true)
+case "$bin:$real" in
     */Cellar/*)
         echo "rigtop update: $bin was installed with Homebrew; update it with: brew upgrade rigtop" >&2
         exit 1
@@ -590,6 +593,15 @@ mod tests {
         fs::create_dir_all(&cellar).unwrap();
         executable(&cellar.join("rigtop"), "#!/bin/sh\n");
         let error = run(&self_update_script("1.2.3", &cellar.join("rigtop"))).unwrap_err();
+        assert!(error.contains("brew upgrade rigtop"), "{error}");
+
+        // ... also through the link it puts on the PATH.
+        let linked = tmp.path().join("homebrew/bin");
+        fs::create_dir_all(&linked).unwrap();
+        std::os::unix::fs::symlink("../Cellar/rigtop/0.15.0/bin/rigtop", linked.join("rigtop"))
+            .unwrap();
+        let command = format!("{}/rigtop --agent", linked.display());
+        let error = run(&update_script("1.2.3", &command)).unwrap_err();
         assert!(error.contains("brew upgrade rigtop"), "{error}");
 
         // Updating this machine's copy works the same, for rigtop-gui too.
