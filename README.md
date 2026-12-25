@@ -144,7 +144,7 @@ From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a process |
 | `←` `→` / `r` | change the sort column / reverse the order |
-| `/` | filter by name, command, user, container or pid, or by [port](#listening-ports) as in `:8080` (`Enter` keeps it, `Esc` clears it) |
+| `/` | filter by name, command, user, container or pid, or by [port](#listening-ports) as in `:8080`; `!firefox` leaves out what `firefox` would find (`Enter` keeps it, `Esc` clears it) |
 | `e` | tree view: processes under their parents, siblings in the sort order (a filter keeps the parents of what it finds) |
 | `Space` / `E` | in the tree, fold or unfold the selected process / all of them. A folded one is marked `▸ name +3` and shows what it and the 3 processes under it use together, also when sorting; `k`, `p`, `[` and the like still reach only that process itself. `E` leaves the first process (pid 1) open. A filter shows the tree unfolded, and folds last until rigtop quits |
 | `t` | show or hide kernel threads |

@@ -1675,6 +1675,10 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
             egui::TextEdit::singleline(&mut state.filter)
                 .hint_text("name, command, user, container, pid or :port")
                 .desired_width((panel_width * 0.35).clamp(80.0, 220.0)),
+        )
+        .on_hover_text(
+            "name, command, user, container or pid; :8080 for what listens on a port; \
+             !text leaves out what the text finds",
         );
         // One or the other; the tree comes back after the programs.
         let mut tree = state.shows_tree();

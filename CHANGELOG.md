@@ -24,6 +24,8 @@ include breaking changes).
   process. Without root the ports of other users' processes cannot be matched;
   they show as "unknown" rather than "none", like those of processes with a
   network of their own (containers).
+- A `!` in front of the filter leaves processes out: `!firefox` lists all but
+  what `firefox` finds.
 - `[alerts] swap_warning_percent` warns when this much of the swap is in use
   (TUI, GUI and `--watch`). Off by default.
 

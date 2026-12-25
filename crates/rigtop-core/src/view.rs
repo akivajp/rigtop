@@ -2234,7 +2234,7 @@ pub struct ProcessQuery<'q> {
     pub descending: bool,
     /// Case-insensitive substring of name, command, user or container, an
     /// exact pid, or ":8080" for what listens on that port (besides what
-    /// has that text).
+    /// has that text). A leading "!" leaves out what the rest finds.
     pub filter: &'q str,
     /// Include kernel threads (`kworker` and friends).
     pub show_kernel_threads: bool,
@@ -2260,18 +2260,29 @@ impl ProcessQuery<'_> {
     }
 }
 
-/// Whether `process` is one `filter` (in lower case) finds.
+/// Whether `process` is one `filter` (in lower case) finds: with a leading
+/// "!", those the rest does not find.
 fn filter_matches(process: &ProcessInfo, filter: &str) -> bool {
-    filter.is_empty()
-        || process.name.to_lowercase().contains(filter)
-        || process.command.to_lowercase().contains(filter)
-        || process.user.to_lowercase().contains(filter)
+    match filter.strip_prefix('!') {
+        // Nothing to leave out yet: still typing.
+        Some("") => true,
+        Some(excluded) => !filter_finds(process, excluded),
+        None => filter.is_empty() || filter_finds(process, filter),
+    }
+}
+
+/// Whether `text` (in lower case, not empty) is in what is known about
+/// `process`, or names its pid or port.
+fn filter_finds(process: &ProcessInfo, text: &str) -> bool {
+    process.name.to_lowercase().contains(text)
+        || process.command.to_lowercase().contains(text)
+        || process.user.to_lowercase().contains(text)
         || process
             .container
             .as_ref()
-            .is_some_and(|c| c.to_lowercase().contains(filter))
-        || process.pid.to_string() == filter
-        || port_filter(filter).is_some_and(|port| listens_on(process, port))
+            .is_some_and(|c| c.to_lowercase().contains(text))
+        || process.pid.to_string() == text
+        || port_filter(text).is_some_and(|port| listens_on(process, port))
 }
 
 /// Processes of `snapshot` after filtering and sorting, joined with GPU usage.
@@ -2717,6 +2728,9 @@ mod tests {
         assert_eq!(pids(":808"), [20]);
         assert_eq!(pids("8080"), [20]);
         assert_eq!(pids(":22"), [0; 0]);
+        // Left out instead; processes whose ports are not known stay.
+        assert_eq!(pids("!:8080"), [30]);
+        assert_eq!(port_filter_note(&snapshot, "!:22"), None);
         for text in [":", ":0", ":+80", ":99999", ":80/", ": 80", "80"] {
             assert_eq!(port_filter(text), None, "{text}");
         }
@@ -2727,6 +2741,42 @@ mod tests {
                 ..query(SortKey::Name)
             },
         );
+        assert_eq!(groups.len(), 2);
+    }
+
+    #[test]
+    fn a_leading_exclamation_mark_leaves_processes_out() {
+        let mut snapshot = listening_snapshot();
+        snapshot.processes[1].command = "curl http://example.org/!node".to_owned();
+        let pids = |filter: &str, tree| -> Vec<u32> {
+            let query = ProcessQuery {
+                filter,
+                descending: false,
+                tree,
+                ..query(SortKey::Pid)
+            };
+            process_rows(&snapshot, &query)
+                .iter()
+                .map(|row| row.info.pid)
+                .collect()
+        };
+        assert_eq!(pids("!SSH", false), [10, 20], "case does not matter");
+        assert_eq!(pids("!30", false), [10, 20], "a pid");
+        assert_eq!(pids("!3", false), [10, 20, 30], "part of a pid");
+        // Typed so far: "!" hides nothing.
+        assert_eq!(pids("!", false), [10, 20, 30]);
+        // Only the first one means "not".
+        assert_eq!(pids("!!node", false), [10, 30]);
+        assert_eq!(pids("/!node", false), [20]);
+        assert_eq!(pids("!ssh", true), [10, 20]);
+        let groups = process_groups(
+            &snapshot,
+            &ProcessQuery {
+                filter: "!curl",
+                ..query(SortKey::Name)
+            },
+        );
+        assert!(groups.iter().all(|group| group.name != "curl"));
         assert_eq!(groups.len(), 2);
     }
 

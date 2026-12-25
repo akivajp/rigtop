@@ -142,7 +142,7 @@ rigtop --help   # options (--interval-ms, --config, --host, --dump-json, ...)
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | bir işlem seç |
 | `←` `→` / `r` | sıralama sütununu değiştir / sırayı tersine çevir |
-| `/` | ad, komut, kullanıcı, konteyner, pid veya `:8080` gibi dinlenen port ile filtrele (portlar yalnızca Linux; root olmadan yalnızca kendi işlemleriniz) (`Enter` korur, `Esc` temizler) |
+| `/` | ad, komut, kullanıcı, konteyner, pid veya `:8080` gibi dinlenen port ile filtrele (portlar yalnızca Linux; root olmadan yalnızca kendi işlemleriniz); `!firefox`, `firefox` ile bulunacakları gizler (`Enter` korur, `Esc` temizler) |
 | `e` | ağaç görünümü: üst işlemlerin altındaki işlemler, kardeşler sıralama düzeninde (filtre, bulduğu işlemlerin üst işlemlerini korur) |
 | `Space` / `E` | ağaçta seçili işlemi / tümünü katla veya aç. Katlanmış bir işlem `▸ ad +3` olarak işaretlenir ve kendisiyle altındaki 3 işlemin toplam kullanımını gösterir (sıralama da buna göredir); `k`, `p`, `[` ve benzerleri yine yalnızca o işlemin kendisine etki eder. `E` ilk işlemi (pid 1) açık bırakır. Filtre ağacı açılmış gösterir; katlamalar rigtop kapanana kadar korunur |
 | `t` | çekirdek iş parçacıklarını (kernel threads) göster veya gizle |
