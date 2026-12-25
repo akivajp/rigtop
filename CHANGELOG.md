@@ -19,6 +19,9 @@ include breaking changes).
   of a remote host (the host never connected), a UPS's model name (no UPS
   shown), a mount point (btrfs filesystems without theirs) and process names
   Linux cut in the middle of a character (no thread count and nice value).
+- A `[watch] command` or widget command that leaves a program running in the
+  background held up everything after it, beyond its timeout: later alerts
+  were not sent. Output that is not UTF-8 is shown instead of nothing.
 
 ## [0.39.0] - 2026-12-23
 

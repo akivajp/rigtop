@@ -20,9 +20,10 @@
 //! where a full bar is good). Commands run on the machine that displays them, through
 //! the shell (`sh -c`, or `cmd /C` on Windows).
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{ErrorKind, Read};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -32,7 +33,9 @@ use serde::Deserialize;
 use crate::config::{BuiltinWidget, WidgetConfig};
 
 /// Upper bound for a command's output.
-const MAX_OUTPUT: u64 = 256 * 1024;
+const MAX_OUTPUT: usize = 256 * 1024;
+/// How long to wait for the rest of the output of a command that ended.
+const DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 /// How often a sleeping runner checks whether it should stop.
 const STOP_POLL: Duration = Duration::from_millis(100);
 
@@ -299,18 +302,8 @@ pub fn run_command_with_env(
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     // Read both pipes on threads so a chatty command cannot block on them.
-    let out = thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.take(MAX_OUTPUT).read_to_string(&mut text);
-        text
-    });
-    let err = thread::spawn(move || {
-        BufReader::new(stderr.take(MAX_OUTPUT))
-            .lines()
-            .map_while(Result::ok)
-            .filter(|l| !l.trim().is_empty())
-            .last()
-    });
+    let out = read_in_background(stdout);
+    let err = read_in_background(stderr);
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -324,12 +317,57 @@ pub fn run_command_with_env(
             Err(err) => return Err(err.to_string()),
         }
     };
-    let stdout = out.join().unwrap_or_default();
-    let last_error = err.join().ok().flatten();
     if status.success() {
-        Ok(stdout)
+        Ok(out.text())
     } else {
-        Err(last_error.unwrap_or_else(|| format!("exited with {status}")))
+        Err(err
+            .text()
+            .lines()
+            .rfind(|line| !line.trim().is_empty())
+            .map_or_else(|| format!("exited with {status}"), str::to_owned))
+    }
+}
+
+/// What a pipe has given so far, read on a thread.
+struct PipeReader {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    /// Closed when the pipe is.
+    done: Receiver<()>,
+}
+
+fn read_in_background(mut pipe: impl Read + Send + 'static) -> PipeReader {
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let shared = Arc::clone(&bytes);
+    let (open, done) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let _open = open;
+        let mut chunk = [0; 8192];
+        let mut left = MAX_OUTPUT;
+        while left > 0 {
+            let size = left.min(chunk.len());
+            match pipe.read(&mut chunk[..size]) {
+                Ok(0) => break,
+                Ok(read) => {
+                    let mut bytes = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    bytes.extend_from_slice(&chunk[..read]);
+                    left -= read;
+                }
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    });
+    PipeReader { bytes, done }
+}
+
+impl PipeReader {
+    /// The output of a command that ended. The pipe usually closes with it,
+    /// but stays open while a program the command left in the background
+    /// holds it, which is not waited for.
+    fn text(&self) -> String {
+        let _ = self.done.recv_timeout(DRAIN_TIMEOUT);
+        let bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 
@@ -411,5 +449,24 @@ mod tests {
         let state = widgets[1].state().unwrap();
         assert_eq!(state.output.unwrap().rows[0].value, "hi");
         assert!(state.error.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_in_the_background_does_not_hold_up_the_result() {
+        let started = Instant::now();
+        let output = run_command("sleep 8 & echo started", Duration::from_secs(1));
+        assert_eq!(output.unwrap().trim(), "started");
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_that_is_not_utf8_is_kept() {
+        let second = Duration::from_secs(1);
+        let output = run_command(r"printf 'temp 21\260C\nok\n'", second).unwrap();
+        assert_eq!(output, "temp 21\u{fffd}C\nok\n");
+        let error = run_command(r"printf 'caf\351 closed\n' >&2; exit 1", second);
+        assert_eq!(error, Err("caf\u{fffd} closed".to_owned()));
     }
 }
