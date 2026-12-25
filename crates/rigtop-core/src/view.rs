@@ -559,25 +559,38 @@ impl AlertLog {
             })
             .unwrap_or_default();
         let keep = loaded.len().saturating_sub(ALERT_LOG_LEN);
-        for event in loaded.iter().filter(|e| e.change != AlertChange::Notice) {
+        // Where in the file each alert still present was raised.
+        let mut raised: HashMap<(&str, String), usize> = HashMap::new();
+        for (i, event) in loaded.iter().enumerate() {
+            if event.change == AlertChange::Notice {
+                continue;
+            }
             let active = log.active.entry(event.host.clone()).or_default();
             let key = alert_key(&event.alert);
             active.retain(|a| alert_key(a) != key);
             if event.change == AlertChange::Raised {
                 active.push(event.alert.clone());
+                raised.insert((&event.host, key), i);
+            } else {
+                raised.remove(&(event.host.as_str(), key));
             }
         }
-        log.events = loaded.into_iter().skip(keep).collect();
-        // Rewrite a file grown well past what is shown.
+        // Rewrite a file grown well past what is shown, but keep where the
+        // alerts still present began: without it the next run would take
+        // them for new ones and send them again.
         if keep > ALERT_LOG_LEN {
-            let text: String = log
-                .events
-                .iter()
+            let mut kept: Vec<usize> = raised.into_values().filter(|&i| i < keep).collect();
+            kept.sort_unstable();
+            kept.extend(keep..loaded.len());
+            let text: String = kept
+                .into_iter()
+                .map(|i| &loaded[i])
                 .filter_map(|e| serde_json::to_string(e).ok())
                 .map(|line| line + "\n")
                 .collect();
             let _ = crate::config::replace_file(&path, &text);
         }
+        log.events = loaded.into_iter().skip(keep).collect();
         log.file = Some(path);
         log
     }
@@ -2654,6 +2667,32 @@ mod tests {
             log.update_snoozed("nas", &[], &[], 5)[0].change,
             AlertChange::Cleared
         );
+    }
+
+    #[test]
+    fn trimming_the_history_keeps_what_is_still_raised() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("alerts-watch.jsonl");
+        let alert = |text: &str| Alert {
+            severity: Severity::Critical,
+            text: text.to_owned(),
+        };
+        let mut log = AlertLog::persistent(path.clone());
+        log.update("nas", &[alert("md0 degraded"), alert("sdc failed")], 1);
+        log.update("nas", &[alert("md0 degraded")], 2);
+        for i in 0..1_100 {
+            let flapping = [alert("unreachable")];
+            log.update("pi", if i % 2 == 0 { &flapping } else { &[] }, 3 + i);
+        }
+        // The first restart trims the file, the second one reads it.
+        for _ in 0..2 {
+            let mut log = AlertLog::persistent(path.clone());
+            assert_eq!(log.events().count(), ALERT_LOG_LEN);
+            let events = log.update("nas", &[alert("md0 degraded")], 5_000);
+            assert!(events.is_empty(), "sent again: {events:?}");
+        }
+        let lines = fs::read_to_string(&path).unwrap().lines().count();
+        assert_eq!(lines, ALERT_LOG_LEN + 1, "only md0's beginning is kept");
     }
 
     #[test]

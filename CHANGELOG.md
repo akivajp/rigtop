@@ -40,6 +40,8 @@ include breaking changes).
   between lookups of the public address).
 - Two rigtops saving settings or snoozed alerts at the same moment could mix
   their files or lose the change.
+- Alerts that lasted through a restart were sent again when the alert history
+  had been trimmed since they appeared (after 1000 events).
 
 ## [0.39.0] - 2026-12-23
 
