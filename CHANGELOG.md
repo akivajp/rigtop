@@ -19,6 +19,11 @@ include breaking changes).
 - `--colors 256`, or `[tui] colors = "256"`, draws the TUI in the 256-color
   palette, for terminals without 24-bit colors (macOS's Terminal before
   macOS 26).
+- What listens on a port (Linux): `:8080` in the filter also finds the
+  processes listening on 8080, and the process details list the ports of a
+  process. Without root the ports of other users' processes cannot be matched;
+  they show as "unknown" rather than "none", like those of processes with a
+  network of their own (containers).
 - `[alerts] swap_warning_percent` warns when this much of the swap is in use
   (TUI, GUI and `--watch`). Off by default.
 

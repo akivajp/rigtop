@@ -2130,7 +2130,11 @@ fn process_block(app: &App, count: String, hints: &[&str], width: u16) -> Block<
         let cursor = if app.editing_filter { "_" } else { "" };
         title.push(colored(format!("filter: {}{cursor} ", app.filter), WARN));
     }
-    let footer = match app.status() {
+    let port_note = || {
+        let snapshot = app.snapshot.as_ref()?;
+        rigtop_core::view::port_filter_note(snapshot, &app.filter)
+    };
+    let footer = match app.status().map(str::to_owned).or_else(port_note) {
         Some(status) => Line::from(colored(format!(" {status} "), WARN)),
         None => {
             // The width includes the two border columns, subtract them.
@@ -3355,6 +3359,40 @@ mod tests {
             screen.contains("12 under it, together CPU 111.0%"),
             "{screen}"
         );
+    }
+
+    #[test]
+    fn ports_in_the_details_and_the_filter() {
+        use rigtop_core::snapshot::ListeningPort;
+        let port = |port| ListeningPort {
+            protocol: "tcp".to_owned(),
+            address: "127.0.0.1".to_owned(),
+            port,
+        };
+        let mut app = App::new(Config::default(), Duration::from_secs(1));
+        let mut snapshot = sample_snapshot();
+        snapshot.processes[0].listening = Some(vec![port(6006)]);
+        snapshot.unowned_ports = Some(vec![port(5432)]);
+        app.apply(Event::Snapshot(Box::new(snapshot)));
+        app.filter = ":6006".to_owned();
+        app.selected_pid = Some(4242);
+        app.details = true;
+        let screen = render(&mut app, 160, 50);
+        assert!(screen.contains("Listening tcp 127.0.0.1:6006"), "{screen}");
+        app.details = false;
+        let screen = render(&mut app, 160, 50);
+        assert!(screen.contains("1 of "), "{screen}");
+        assert!(!screen.contains("not known"), "{screen}");
+        // In use, by a process that cannot be told; then by none.
+        app.filter = ":5432".to_owned();
+        let screen = render(&mut app, 160, 50);
+        assert!(
+            screen.contains("(root may see it): tcp 127.0.0.1:5432"),
+            "{screen}"
+        );
+        app.filter = ":5433".to_owned();
+        let screen = render(&mut app, 160, 50);
+        assert!(screen.contains("nothing listens on 5433"), "{screen}");
     }
 
     #[test]

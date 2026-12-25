@@ -172,6 +172,10 @@ pub struct LocalSource {
     zpool: linux::zpool::ZpoolReader,
     #[cfg(target_os = "linux")]
     containers: linux::containers::ContainerTracker,
+    /// Which process listens on which port; `None` while only the top
+    /// processes are asked for (see [`DataSource::set_process_limit`]).
+    #[cfg(target_os = "linux")]
+    ports: Option<linux::ports::PortTracker>,
     #[cfg(target_os = "linux")]
     oom: linux::oom::OomTracker,
     #[cfg(target_os = "linux")]
@@ -236,6 +240,8 @@ impl LocalSource {
             zpool: linux::zpool::ZpoolReader::new(),
             #[cfg(target_os = "linux")]
             containers: linux::containers::ContainerTracker::new(),
+            #[cfg(target_os = "linux")]
+            ports: Some(linux::ports::PortTracker::new()),
             #[cfg(target_os = "linux")]
             oom: linux::oom::OomTracker::new(),
             #[cfg(target_os = "linux")]
@@ -433,6 +439,9 @@ impl LocalSource {
         }
         self.containers
             .annotate(&self.roots, &mut snapshot.processes, now);
+        if let Some(ports) = &mut self.ports {
+            snapshot.unowned_ports = ports.annotate(&self.roots, &mut snapshot.processes, now);
+        }
 
         snapshot.sensors = chips.into_iter().map(|c| c.chip).collect();
     }
@@ -454,9 +463,15 @@ impl DataSource for LocalSource {
     }
 
     /// With a limit, only the top processes are shown (overview), which do
-    /// not include per-process GPU utilization: skip that NVML query.
+    /// not include per-process GPU utilization nor ports: skip that NVML
+    /// query, and following every process's open files.
     fn set_process_limit(&mut self, limit: Option<usize>) {
         self.nvml.set_process_utilization(limit.is_none());
+        #[cfg(target_os = "linux")]
+        match limit {
+            Some(_) => self.ports = None,
+            None => drop(self.ports.get_or_insert_default()),
+        }
     }
 
     fn watch_processes(&mut self, pids: Vec<u32>) {

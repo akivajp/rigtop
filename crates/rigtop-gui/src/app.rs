@@ -1961,6 +1961,30 @@ mod tests {
     }
 
     #[test]
+    fn ports_in_the_details_and_the_filter() {
+        use rigtop_core::snapshot::ListeningPort;
+        let port = |port| ListeningPort {
+            protocol: "tcp".to_owned(),
+            address: "::1".to_owned(),
+            port,
+        };
+        let mut snapshot = sample_snapshot();
+        snapshot.processes[0].listening = Some(vec![port(6006)]);
+        snapshot.unowned_ports = Some(vec![port(5432)]);
+        let pid = snapshot.processes[0].pid;
+        let mut harness = harness_with(snapshot);
+        harness.state_mut().primary_mut().filter = ":6006".to_owned();
+        harness.state_mut().primary_mut().details_pid = Some(pid);
+        harness.run();
+        harness.get_by_label("Listening");
+        harness.get_by_label("tcp [::1]:6006");
+        assert_eq!(harness.state().primary().process_rows().len(), 1);
+        harness.state_mut().primary_mut().filter = ":5432".to_owned();
+        harness.run();
+        harness.get_by_label_contains("(root may see it): tcp [::1]:5432");
+    }
+
+    #[test]
     fn layout_validation_and_zoom_controls() {
         assert!(is_complete_layout(&default_tree()));
         // A layout missing a panel (e.g. from another version) is rejected.

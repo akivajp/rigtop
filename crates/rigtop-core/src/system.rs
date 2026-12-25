@@ -383,6 +383,8 @@ impl SystemCollector {
                     kernel_thread: p.thread_kind() == Some(ThreadKind::Kernel),
                     // Filled in from /proc/<pid>/cgroup on Linux.
                     container: None,
+                    // From /proc/net and /proc/<pid>/fd on Linux.
+                    listening: None,
                 }
             })
             .collect()

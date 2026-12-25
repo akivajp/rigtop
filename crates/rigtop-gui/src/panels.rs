@@ -1673,7 +1673,7 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
         ui.label(dim("filter"));
         ui.add(
             egui::TextEdit::singleline(&mut state.filter)
-                .hint_text("name, command, user, container or pid")
+                .hint_text("name, command, user, container, pid or :port")
                 .desired_width((panel_width * 0.35).clamp(80.0, 220.0)),
         );
         // One or the other; the tree comes back after the programs.
@@ -1729,7 +1729,8 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
         // In the room left on the line (shortened); a status message
         // without any goes to the next line, the hint is then left out.
         let room = ui.available_size_before_wrap().x;
-        match state.status() {
+        let port_note = || view::port_filter_note(state.snapshot.as_ref()?, &state.filter);
+        match state.status().map(str::to_owned).or_else(port_note) {
             Some(status) if room < 60.0 => {
                 ui.add(egui::Label::new(colored(status, WARN)).truncate());
             }

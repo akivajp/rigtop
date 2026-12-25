@@ -12,10 +12,10 @@ use crate::config::Config;
 use crate::hosts::{HostKind, HostSpec};
 use crate::snapshot::{
     BatteryStats, BtrfsAllocation, BtrfsDeviceStats, BtrfsFilesystem, BtrfsScrub, CpuStats, DiskIo,
-    EccErrors, Fan, FilesystemUsage, GpuProcess, GpuStats, HostInfo, MdArray, MdMember, MdSync,
-    MemoryStats, NetworkStats, PcieLink, PowerStats, Pressure, PressureLevels, ProcessInfo,
-    RaidStats, SensorChip, SmartDevice, Snapshot, Temperature, UpsStats, WirelessLink, ZfsDevice,
-    ZfsPool,
+    EccErrors, Fan, FilesystemUsage, GpuProcess, GpuStats, HostInfo, ListeningPort, MdArray,
+    MdMember, MdSync, MemoryStats, NetworkStats, PcieLink, PowerStats, Pressure, PressureLevels,
+    ProcessInfo, RaidStats, SensorChip, SmartDevice, Snapshot, Temperature, UpsStats, WirelessLink,
+    ZfsDevice, ZfsPool,
 };
 use crate::source::{DataSource, ProcessSignal, SourceError};
 
@@ -109,6 +109,7 @@ impl DataSource for DemoSource {
         snapshot.timestamp_ms = now_ms();
         snapshot.process_count = snapshot.processes.len();
         snapshot.watched_pids = self.watched_pids.clone();
+        add_ports(&mut snapshot);
         // Addresses from the ranges reserved for documentation (RFC 5737,
         // RFC 3849), so screenshots show no real ones.
         snapshot.public_ip = self.public_ip.then(|| match self.host {
@@ -234,6 +235,36 @@ fn process(
         run_time_secs,
         ..Default::default()
     }
+}
+
+/// Sets the ports the processes listen on: known for those of the user
+/// rigtop runs as, as without root.
+fn add_ports(snapshot: &mut Snapshot) {
+    let port = |address: &str, port| ListeningPort {
+        protocol: "tcp".to_owned(),
+        address: address.to_owned(),
+        port,
+    };
+    let mut unowned = Vec::new();
+    for process in &mut snapshot.processes {
+        let ports = match process.name.as_str() {
+            "jupyter-lab" => vec![port("127.0.0.1", 8888)],
+            "tensorboard" => vec![port("127.0.0.1", 6006)],
+            "ollama" => vec![port("127.0.0.1", 11434)],
+            "postgres" => vec![port("127.0.0.1", 5432)],
+            "sshd" => vec![port("0.0.0.0", 22), port("::", 22)],
+            "smbd" => vec![port("0.0.0.0", 445), port("::", 445)],
+            "jellyfin" => vec![port("0.0.0.0", 8096)],
+            _ => Vec::new(),
+        };
+        if matches!(process.user.as_str(), "demo" | "admin") {
+            process.listening = Some(ports);
+        } else {
+            unowned.extend(ports);
+        }
+    }
+    unowned.sort_unstable();
+    snapshot.unowned_ports = Some(unowned);
 }
 
 /// Gives a process disk throughput (bytes/s).

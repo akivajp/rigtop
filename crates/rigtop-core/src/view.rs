@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::{AlertsConfig, IntegratedGpu, OverviewProcessColumn};
 use crate::format;
 use crate::snapshot::{
-    CpuStats, EccErrors, GpuStats, NetworkStats, OomKill, PcieLink, Pressure, ProcessInfo,
-    Snapshot, UpsStats,
+    CpuStats, EccErrors, GpuStats, ListeningPort, NetworkStats, OomKill, PcieLink, Pressure,
+    ProcessInfo, Snapshot, UpsStats,
 };
 use crate::source::ProcessSignal;
 
@@ -945,6 +945,9 @@ pub fn process_details(
     if let Some(threads) = process.threads {
         rows.push(("Threads", threads.to_string()));
     }
+    if !process.kernel_thread {
+        rows.push(("Listening", listening_text(snapshot, process)));
+    }
     rows.push((
         "Disk",
         format!(
@@ -972,6 +975,89 @@ pub fn process_details(
     };
     rows.push(("Command", command));
     Some(rows)
+}
+
+/// The ports `process` listens on: "tcp 127.0.0.1:8080, udp 0.0.0.0:53",
+/// "none", or why they are not known.
+fn listening_text(snapshot: &Snapshot, process: &ProcessInfo) -> String {
+    // Enough for servers; browsers can have dozens of UDP sockets.
+    const SHOWN: usize = 12;
+    match &process.listening {
+        Some(ports) if ports.is_empty() => "none".to_owned(),
+        Some(ports) => {
+            let mut text = ports
+                .iter()
+                .take(SHOWN)
+                .map(port_text)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if ports.len() > SHOWN {
+                text.push_str(&format!(", {} more", ports.len() - SHOWN));
+            }
+            text
+        }
+        None if snapshot.unowned_ports.is_some() => {
+            "unknown (needs root, or it has its own network, as in a container)".to_owned()
+        }
+        None => format!("unknown ({PORTS_NOT_REPORTED})"),
+    }
+}
+
+/// Why a host's snapshots have no ports.
+const PORTS_NOT_REPORTED: &str = "only Linux hosts with rigtop 0.40 or later report ports";
+
+/// "tcp 127.0.0.1:8080", "udp [::]:53".
+fn port_text(port: &ListeningPort) -> String {
+    let ListeningPort {
+        protocol,
+        address,
+        port,
+    } = port;
+    if address.contains(':') {
+        format!("{protocol} [{address}]:{port}")
+    } else {
+        format!("{protocol} {address}:{port}")
+    }
+}
+
+/// The port a filter like ":8080" asks for.
+fn port_filter(filter: &str) -> Option<u16> {
+    let digits = filter.strip_prefix(':')?;
+    // Not "+80", which `parse` would take.
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|port| *port > 0)
+}
+
+/// What to say next to a filter like ":8080" when no process listens there
+/// as far as rigtop can tell: that the process is not known, or that there
+/// is none. `None` for other filters, and when a process was found.
+pub fn port_filter_note(snapshot: &Snapshot, filter: &str) -> Option<String> {
+    let port = port_filter(filter)?;
+    let Some(unowned) = &snapshot.unowned_ports else {
+        return Some(PORTS_NOT_REPORTED.to_owned());
+    };
+    // Also next to a process that was found: another one can have the same
+    // port on another address or protocol.
+    let open: Vec<String> = unowned
+        .iter()
+        .filter(|p| p.port == port)
+        .map(port_text)
+        .collect();
+    if !open.is_empty() {
+        return Some(format!(
+            "process not known (root may see it): {}",
+            open.join(", ")
+        ));
+    }
+    let found = snapshot.processes.iter().any(|p| listens_on(p, port));
+    (!found).then(|| format!("nothing listens on {port} (containers' own networks not seen)"))
+}
+
+/// Whether `process` is known to listen on `port`.
+fn listens_on(process: &ProcessInfo, port: u16) -> bool {
+    process.listening.iter().flatten().any(|p| p.port == port)
 }
 
 /// How old a host's latest data may get before the host counts as stale:
@@ -2146,7 +2232,9 @@ pub struct ProcessQuery<'q> {
     pub sort_key: SortKey,
     /// Largest first when true.
     pub descending: bool,
-    /// Case-insensitive substring of name, command or user, or an exact pid.
+    /// Case-insensitive substring of name, command, user or container, an
+    /// exact pid, or ":8080" for what listens on that port (besides what
+    /// has that text).
     pub filter: &'q str,
     /// Include kernel threads (`kworker` and friends).
     pub show_kernel_threads: bool,
@@ -2183,6 +2271,7 @@ fn filter_matches(process: &ProcessInfo, filter: &str) -> bool {
             .as_ref()
             .is_some_and(|c| c.to_lowercase().contains(filter))
         || process.pid.to_string() == filter
+        || port_filter(filter).is_some_and(|port| listens_on(process, port))
 }
 
 /// Processes of `snapshot` after filtering and sorting, joined with GPU usage.
@@ -2548,6 +2637,116 @@ mod tests {
         // A run time that cannot be is shown as something, not a panic.
         snapshot.processes[2].run_time_secs = u64::MAX;
         assert!(process_details(&snapshot, 30, now).is_some());
+    }
+
+    fn port(protocol: &str, address: &str, port: u16) -> ListeningPort {
+        ListeningPort {
+            protocol: protocol.to_owned(),
+            address: address.to_owned(),
+            port,
+        }
+    }
+
+    /// A server on 8080, a client that mentions the port, a shell, another
+    /// user's process and a kernel thread.
+    fn listening_snapshot() -> Snapshot {
+        let mut server = process(10, "node", 0.0, false);
+        server.listening = Some(vec![port("tcp", "127.0.0.1", 8080), port("tcp", "::", 80)]);
+        let mut client = process(20, "curl", 0.0, false);
+        client.command = "curl http://localhost:8080/".to_owned();
+        client.listening = Some(Vec::new());
+        Snapshot {
+            processes: vec![
+                server,
+                client,
+                process(30, "sshd", 0.0, false),
+                process(40, "kworker", 0.0, true),
+            ],
+            unowned_ports: Some(vec![port("tcp", "0.0.0.0", 22), port("tcp", "::", 22)]),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn details_tell_no_ports_from_unknown_ones() {
+        let mut snapshot = listening_snapshot();
+        let listening = |snapshot: &Snapshot, pid| {
+            let rows = process_details(snapshot, pid, SystemTime::now()).unwrap();
+            rows.into_iter()
+                .find(|(label, _)| *label == "Listening")
+                .map(|(_, text)| text)
+        };
+        assert_eq!(
+            listening(&snapshot, 10).unwrap(),
+            "tcp 127.0.0.1:8080, tcp [::]:80"
+        );
+        assert_eq!(listening(&snapshot, 20).unwrap(), "none");
+        let unknown = listening(&snapshot, 30).unwrap();
+        assert!(unknown.starts_with("unknown (needs root"), "{unknown}");
+        assert_eq!(listening(&snapshot, 40), None);
+        // Long lists are cut short.
+        snapshot.processes[1].listening =
+            Some((1..=15).map(|n| port("udp", "0.0.0.0", n)).collect());
+        let many = listening(&snapshot, 20).unwrap();
+        assert!(many.ends_with("udp 0.0.0.0:12, 3 more"), "{many}");
+        // A host that does not report ports.
+        snapshot.processes[0].listening = None;
+        snapshot.unowned_ports = None;
+        let unknown = listening(&snapshot, 10).unwrap();
+        assert!(unknown.contains("rigtop 0.40 or later"), "{unknown}");
+    }
+
+    #[test]
+    fn a_port_in_the_filter_finds_its_process() {
+        let snapshot = listening_snapshot();
+        let pids = |filter: &str| -> Vec<u32> {
+            let query = ProcessQuery {
+                filter,
+                descending: false,
+                ..query(SortKey::Pid)
+            };
+            process_rows(&snapshot, &query)
+                .iter()
+                .map(|row| row.info.pid)
+                .collect()
+        };
+        // Besides what has the text, as before.
+        assert_eq!(pids(":8080"), [10, 20]);
+        assert_eq!(pids(":80"), [10, 20], "\":80\" is in the command too");
+        // The whole port, with its colon.
+        assert_eq!(pids(":808"), [20]);
+        assert_eq!(pids("8080"), [20]);
+        assert_eq!(pids(":22"), [0; 0]);
+        for text in [":", ":0", ":+80", ":99999", ":80/", ": 80", "80"] {
+            assert_eq!(port_filter(text), None, "{text}");
+        }
+        let groups = process_groups(
+            &snapshot,
+            &ProcessQuery {
+                filter: ":8080",
+                ..query(SortKey::Name)
+            },
+        );
+        assert_eq!(groups.len(), 2);
+    }
+
+    #[test]
+    fn a_port_without_a_known_process_is_explained() {
+        let mut snapshot = listening_snapshot();
+        let note = |snapshot: &Snapshot, filter| port_filter_note(snapshot, filter);
+        assert_eq!(note(&snapshot, ":8080"), None);
+        assert_eq!(note(&snapshot, "sshd"), None);
+        assert_eq!(
+            note(&snapshot, ":22").unwrap(),
+            "process not known (root may see it): tcp 0.0.0.0:22, tcp [::]:22"
+        );
+        assert!(
+            note(&snapshot, ":23")
+                .unwrap()
+                .starts_with("nothing listens on 23")
+        );
+        snapshot.unowned_ports = None;
+        assert_eq!(note(&snapshot, ":22").unwrap(), PORTS_NOT_REPORTED);
     }
 
     #[test]

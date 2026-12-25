@@ -144,12 +144,12 @@ From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a process |
 | `←` `→` / `r` | change the sort column / reverse the order |
-| `/` | filter by name, command, user, container or pid (`Enter` keeps it, `Esc` clears it) |
+| `/` | filter by name, command, user, container or pid, or by [port](#listening-ports) as in `:8080` (`Enter` keeps it, `Esc` clears it) |
 | `e` | tree view: processes under their parents, siblings in the sort order (a filter keeps the parents of what it finds) |
 | `Space` / `E` | in the tree, fold or unfold the selected process / all of them. A folded one is marked `▸ name +3` and shows what it and the 3 processes under it use together, also when sorting; `k`, `p`, `[` and the like still reach only that process itself. `E` leaves the first process (pid 1) open. A filter shows the tree unfolded, and folds last until rigtop quits |
 | `t` | show or hide kernel threads |
 | `v` | show or hide boxes of the host view: `m` memory, `g` GPU, `s` storage, `n` network, `p` processes (saved as `[tui] hidden_panels`), and `w` the widget column; the others take the room |
-| `Enter` | details of the selected process: its parents, user, container, start time, usage and whole command line (`Enter` or `Esc` closes) |
+| `Enter` | details of the selected process: its parents, user, container, start time, usage, [listening ports](#listening-ports) and whole command line (`Enter` or `Esc` closes) |
 | `x` | tell me when the selected process exits (e.g. a training run): in the alert history (`a`), the status line and the terminal bell. Remote hosts need rigtop 0.19 or later |
 | `k` / `K` | send SIGTERM / SIGKILL to the selected process (asks first) |
 | `p` | pause the selected process (SIGSTOP, asks first), or resume it (SIGCONT) if paused; paused ones are marked `stopped` (Linux, macOS; remote hosts need rigtop 0.22 or later) |
@@ -297,6 +297,14 @@ Most readings need neither extra software nor privileges: CPU, memory, processes
 | Wi-Fi signal and rate | `iw` | `sudo apt install iw` | `sudo pacman -S iw` |
 | SMART | `smartmontools` and a timer ([below](#smart-and-btrfs-scrub-results-optional)) | `sudo apt install smartmontools` | `sudo pacman -S smartmontools` |
 | CPU power | read access to RAPL (below) | | |
+
+### Listening ports
+
+To see what uses a port, type it with its colon in the filter: `:8080` lists the processes that listen on 8080, besides those with that text in their command line. The details of a process list all its ports, brought up to date every 5 seconds. Remote hosts need rigtop 0.40 or later; macOS and Windows are not covered yet.
+
+- Without root, Linux tells only which ports your own processes listen on. For the others the details say "unknown", not "none", and the filter says that the port is in use but its process not known. `sudo ss -ltnup` names it.
+- Processes with a network of their own, such as those in most containers, are "unknown" too, and their ports are not found. A port a container publishes on the host usually belongs to a process of Docker's or Podman's.
+- UDP has no listening state, so every UDP socket that is bound but not connected to one peer is listed, as in `ss -lu`. Those include clients such as browsers waiting for answers.
 
 ### CPU power (RAPL)
 

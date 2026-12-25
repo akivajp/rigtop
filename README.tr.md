@@ -142,12 +142,12 @@ rigtop --help   # options (--interval-ms, --config, --host, --dump-json, ...)
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | bir işlem seç |
 | `←` `→` / `r` | sıralama sütununu değiştir / sırayı tersine çevir |
-| `/` | ad, komut, kullanıcı, konteyner veya pid ile filtrele (`Enter` korur, `Esc` temizler) |
+| `/` | ad, komut, kullanıcı, konteyner, pid veya `:8080` gibi dinlenen port ile filtrele (portlar yalnızca Linux; root olmadan yalnızca kendi işlemleriniz) (`Enter` korur, `Esc` temizler) |
 | `e` | ağaç görünümü: üst işlemlerin altındaki işlemler, kardeşler sıralama düzeninde (filtre, bulduğu işlemlerin üst işlemlerini korur) |
 | `Space` / `E` | ağaçta seçili işlemi / tümünü katla veya aç. Katlanmış bir işlem `▸ ad +3` olarak işaretlenir ve kendisiyle altındaki 3 işlemin toplam kullanımını gösterir (sıralama da buna göredir); `k`, `p`, `[` ve benzerleri yine yalnızca o işlemin kendisine etki eder. `E` ilk işlemi (pid 1) açık bırakır. Filtre ağacı açılmış gösterir; katlamalar rigtop kapanana kadar korunur |
 | `t` | çekirdek iş parçacıklarını (kernel threads) göster veya gizle |
 | `v` | ana bilgisayar görünümü kutularını göster veya gizle: `m` bellek, `g` GPU, `s` depolama, `n` ağ, `p` işlemler (`[tui] hidden_panels` olarak kaydedilir) ve `w` widget sütunu; diğerleri boş kalan alanı doldurur |
-| `Enter` | seçili işlemin ayrıntıları: üst işlemleri, kullanıcısı, konteyneri, başlangıç zamanı, kullanımı ve tam komut satırı (`Enter` veya `Esc` kapatır) |
+| `Enter` | seçili işlemin ayrıntıları: üst işlemleri, kullanıcısı, konteyneri, başlangıç zamanı, kullanımı, dinlediği portlar (Linux) ve tam komut satırı (`Enter` veya `Esc` kapatır) |
 | `x` | seçili işlem sonlandığında bildir (ör. bir eğitim çalıştırması): uyarı geçmişinde (`a`), durum satırında ve terminal zilinde. Uzak ana bilgisayarlar için rigtop 0.19 veya üzeri gerekir |
 | `k` / `K` | seçili işleme SIGTERM / SIGKILL gönder (önce sorar) |
 | `p` | seçili işlemi duraklat (SIGSTOP, önce sorar) veya duraklatılmışsa devam ettir (SIGCONT); duraklatılanlar `stopped` olarak işaretlenir (Linux, macOS; uzak ana bilgisayarlar için rigtop 0.22 veya üzeri gerekir) |

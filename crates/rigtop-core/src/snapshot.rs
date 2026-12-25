@@ -73,6 +73,11 @@ pub struct Snapshot {
     /// UPSes known to Network UPS Tools' upsd at the configured address
     /// (`[ups] address`). Empty without NUT, and from agents before 0.30.
     pub ups: Vec<UpsStats>,
+    /// Linux: listening ports whose process could not be told, mostly those
+    /// of other users' processes when the source does not run as root.
+    /// `None` when ports are not reported at all: other platforms, agents
+    /// before 0.40, and sources with a process limit.
+    pub unowned_ports: Option<Vec<ListeningPort>>,
 }
 
 impl Snapshot {
@@ -1116,6 +1121,23 @@ pub struct ProcessInfo {
     /// The container it runs in (Docker, Podman, ... name, or short id),
     /// if any.
     pub container: Option<String>,
+    /// Ports it listens on, in the network namespace of the source. `None`
+    /// when unknown (see [`Snapshot::unowned_ports`] for whether they are
+    /// reported at all), as opposed to an empty list for none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listening: Option<Vec<ListeningPort>>,
+}
+
+/// A port something listens on. Ordered by protocol, then port.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ListeningPort {
+    /// "tcp" or "udp", for IPv4 and IPv6 alike.
+    pub protocol: String,
+    /// Port number.
+    pub port: u16,
+    /// Local address, e.g. "127.0.0.1", or "0.0.0.0" and "::" for all.
+    pub address: String,
 }
 
 #[cfg(test)]
@@ -1228,6 +1250,40 @@ mod tests {
         let back: Snapshot = serde_json::from_str(&json).unwrap();
         assert_eq!(back.timestamp_ms, 42);
         assert_eq!(back.processes[0].pid, 7);
+    }
+
+    #[test]
+    fn snapshots_without_ports_read_as_unknown() {
+        // An agent from before ports were reported.
+        let old: Snapshot =
+            serde_json::from_str(r#"{"processes":[{"pid":7,"name":"nginx"}],"process_count":1}"#)
+                .unwrap();
+        assert_eq!(old.processes[0].listening, None);
+        assert_eq!(old.unowned_ports, None);
+
+        // "None" and "unknown" stay apart on the way to the client.
+        let port = ListeningPort {
+            protocol: "tcp".to_owned(),
+            address: "::1".to_owned(),
+            port: 8080,
+        };
+        let listening = [Some(vec![port.clone()]), Some(Vec::new()), None];
+        let snapshot = Snapshot {
+            processes: listening
+                .iter()
+                .map(|listening| ProcessInfo {
+                    listening: listening.clone(),
+                    ..Default::default()
+                })
+                .collect(),
+            unowned_ports: Some(vec![port]),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&snapshot).unwrap();
+        let back: Snapshot = serde_json::from_str(&json).unwrap();
+        let read: Vec<_> = back.processes.iter().map(|p| p.listening.clone()).collect();
+        assert_eq!(read, listening);
+        assert_eq!(back.unowned_ports, snapshot.unowned_ports);
     }
 
     #[test]

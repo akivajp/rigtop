@@ -3,7 +3,7 @@
 //! These cover what `sysinfo` does not expose: hwmon sensors, RAPL energy
 //! counters, per-device disk I/O, btrfs, mdadm and ZFS state, failed
 //! systemd units, OOM kills, pending reboots, the containers processes run
-//! in, pressure stall information.
+//! in, the ports they listen on, pressure stall information.
 //!
 //! Every reader takes its root directories from [`SysRoots`] instead of
 //! hard-coding `/sys` and `/proc`, so tests can point them at a fixture tree.
@@ -22,6 +22,7 @@ pub mod mounts;
 pub mod net;
 pub mod nvapi;
 pub mod oom;
+pub mod ports;
 pub mod pressure;
 pub mod procstat;
 pub mod rapl;
