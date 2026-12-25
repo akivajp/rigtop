@@ -27,6 +27,9 @@ include breaking changes).
   and made a private one readable by others.
 - Updating rigtop on a host (`u`) where Homebrew installed it replaced
   Homebrew's link instead of pointing to `brew upgrade rigtop`.
+- An update to a release that does not run on the system (glibc older than
+  2.35) replaced the working copy before it found out. `install.sh` now tries
+  the new program first and changes nothing if it does not start.
 
 ## [0.39.0] - 2026-12-23
 

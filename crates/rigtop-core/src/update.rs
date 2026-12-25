@@ -489,6 +489,75 @@ mod tests {
         assert!(unsupported_reason("Linux (Ubuntu 24.04)").is_none());
     }
 
+    /// Runs install.sh with a fake curl that serves a release whose binary
+    /// does not start (as with a glibc too old for it): the copy that works
+    /// must stay.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn install_script_keeps_the_old_copy_when_the_new_one_does_not_run() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh");
+        if !installer.exists() {
+            // Outside the repository (a packaged crate).
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (bin, tools) = (tmp.path().join("bin"), tmp.path().join("tools"));
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&tools).unwrap();
+        let executable = |path: &Path, text: &str| {
+            fs::write(path, text).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        executable(&bin.join("rigtop"), "#!/bin/sh\necho rigtop 0.1.0\n");
+        let run = |new_binary: &str| {
+            executable(
+                &tools.join("curl"),
+                &format!(
+                    r#"#!/bin/sh
+for url; do :; done
+work={work}
+name=rigtop-v1.2.3-$(uname -m)-unknown-linux-gnu
+case "$url" in
+    *.tar.gz)
+        mkdir -p "$work/$name"
+        printf '{new_binary}' > "$work/$name/rigtop"
+        chmod 755 "$work/$name/rigtop"
+        tar czf "$work/$name.tar.gz" -C "$work" "$name"
+        cat "$work/$name.tar.gz"
+        ;;
+    *) cd "$work" && sha256sum "$name.tar.gz" ;;
+esac
+"#,
+                    work = tmp.path().display()
+                ),
+            );
+            run_script(
+                "env",
+                &[
+                    format!("PATH={}:/usr/bin:/bin", tools.display()),
+                    "sh".to_owned(),
+                    installer.display().to_string(),
+                    "--version".to_owned(),
+                    "v1.2.3".to_owned(),
+                    "--bin-dir".to_owned(),
+                    bin.display().to_string(),
+                ],
+                "",
+            )
+        };
+        let error = run("#!/bin/sh\\nexit 1\\n").unwrap_err();
+        assert!(error.contains("does not run on this system"), "{error}");
+        let kept = fs::read_to_string(bin.join("rigtop")).unwrap();
+        assert!(kept.contains("0.1.0"), "{kept}");
+        assert_eq!(fs::read_dir(&bin).unwrap().count(), 1, "nothing left over");
+
+        let done = run("#!/bin/sh\\necho rigtop 1.2.3\\n").unwrap();
+        assert_eq!(done, "rigtop install: done: rigtop 1.2.3");
+    }
+
     #[test]
     fn script_uses_the_agent_command_path() {
         assert!(update_script("1.2.3", "rigtop --agent").contains("command -v rigtop"));

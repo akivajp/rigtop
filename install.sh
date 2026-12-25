@@ -169,12 +169,14 @@ main() {
         # Replace rather than overwrite, so a running copy keeps working.
         cp "$tmp/$name/$bin" "$bin_dir/.$bin.new"
         chmod 755 "$bin_dir/.$bin.new"
+        # Checked before it replaces a copy that works (rigtop comes first).
+        if [ "$bin" = rigtop ] && ! "$bin_dir/.$bin.new" --version > /dev/null 2>&1; then
+            rm -f "$bin_dir/.$bin.new"
+            fail "rigtop $version does not run on this system (glibc 2.35 or newer is needed on Linux); nothing was changed"
+        fi
         mv -f "$bin_dir/.$bin.new" "$bin_dir/$bin"
         say "installed $bin_dir/$bin"
     done
-
-    "$bin_dir/rigtop" --version > /dev/null 2>&1 \
-        || fail "$bin_dir/rigtop does not run on this system (glibc 2.35 or newer is needed on Linux)"
 
     case ":$PATH:" in
         *":$bin_dir:"*)
