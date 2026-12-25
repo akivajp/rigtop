@@ -164,3 +164,15 @@ fn agent_exits_when_stdin_closes() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// With a long interval (`[sampling] interval = "30s"`), the first
+/// snapshot does not wait for a whole one: it would come after the client
+/// gave up on the connection, on every attempt.
+#[test]
+fn a_long_interval_does_not_delay_the_first_snapshot() {
+    let mut source = agent_source();
+    source.set_interval(Duration::from_secs(30));
+    let started = Instant::now();
+    source.poll().expect("first snapshot");
+    assert!(started.elapsed() < Duration::from_secs(10));
+}

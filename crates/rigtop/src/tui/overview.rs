@@ -1,7 +1,5 @@
 //! Multi-host views of the TUI: the tab bar and the overview of all hosts.
 
-use std::time::Duration;
-
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -40,8 +38,6 @@ const MAX_NET_GRAPH_ROWS: usize = 14;
 
 /// Narrowest host box; more hosts than fit side by side wrap to new rows.
 const BOX_MIN_WIDTH: u16 = 52;
-/// Data older than this marks a host as stale.
-const STALE_AFTER: Duration = Duration::from_secs(10);
 /// Alerts listed per host box.
 const MAX_ALERTS: usize = 3;
 
@@ -69,7 +65,7 @@ pub fn host_status(host: &HostTui) -> (Color, String) {
     }
     match app.last_update {
         None => (DIM, app.waiting_message.clone()),
-        Some(at) if at.elapsed() > STALE_AFTER => {
+        Some(at) if at.elapsed() > view::stale_after(app.interval) => {
             (WARN, format!("no data for {}s", at.elapsed().as_secs()))
         }
         Some(_) => {
@@ -95,7 +91,9 @@ fn attention(host: &HostTui) -> u8 {
         .as_ref()
         .map(|s| app.alerts(s))
         .unwrap_or_default();
-    let stale = app.last_update.is_some_and(|at| at.elapsed() > STALE_AFTER);
+    let stale = app
+        .last_update
+        .is_some_and(|at| at.elapsed() > view::stale_after(app.interval));
     attention_rank(&alerts, app.connection_error.is_some(), stale)
 }
 

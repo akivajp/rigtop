@@ -74,11 +74,23 @@ impl HostState {
     }
 
     /// Raises the "unreachable" alert once the host has sent nothing for
-    /// `offline_after`. Returns true when it did.
-    fn check_offline(&mut self, now: SystemTime, offline_after: Duration) -> bool {
+    /// `offline_after`, being asked every `interval`. Returns true when it
+    /// did.
+    fn check_offline(
+        &mut self,
+        now: SystemTime,
+        offline_after: Duration,
+        interval: Duration,
+    ) -> bool {
         if self.offline.is_some() || offline_after.is_zero() {
             return false;
         }
+        // With samples further apart than that, only what comes late counts.
+        let offline_after = if offline_after <= interval {
+            offline_after.saturating_add(interval)
+        } else {
+            offline_after
+        };
         let silent = now.duration_since(self.last_seen).unwrap_or_default();
         if silent < offline_after {
             return false;
@@ -279,7 +291,9 @@ pub fn run(
                     Event::SignalResult { .. } => {}
                 }
             }
-            changed |= host.state.check_offline(now, config.watch.offline_after);
+            changed |= host
+                .state
+                .check_offline(now, config.watch.offline_after, interval);
             if !changed {
                 continue;
             }
@@ -489,6 +503,7 @@ mod tests {
     fn a_silent_host_becomes_one_unreachable_alert() {
         let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let after = Duration::from_secs(180);
+        let every = Duration::from_secs(10);
         let mut host = HostState::new("nas", start);
         host.on_snapshot(vec![alert(Severity::Warning, "/srv 92% full")], start);
         host.error = Some(
@@ -497,10 +512,10 @@ mod tests {
                 .to_owned(),
         );
 
-        assert!(!host.check_offline(start + Duration::from_secs(179), after));
-        assert!(host.check_offline(start + Duration::from_secs(180), after));
+        assert!(!host.check_offline(start + Duration::from_secs(179), after, every));
+        assert!(host.check_offline(start + Duration::from_secs(180), after, every));
         // Raised once; the alerts it had are kept beside it.
-        assert!(!host.check_offline(start + Duration::from_secs(600), after));
+        assert!(!host.check_offline(start + Duration::from_secs(600), after, every));
         let alerts = host.current_alerts();
         assert_eq!(alerts.len(), 2);
         assert_eq!(alerts[1].severity, Severity::Critical);
@@ -515,9 +530,16 @@ mod tests {
         host.on_snapshot(Vec::new(), start + Duration::from_secs(700));
         assert!(host.current_alerts().is_empty());
 
+        // Samples further apart than the limit: late ones count, not the
+        // wait for the next.
+        let mut host = HostState::new("nas", start);
+        let slow = Duration::from_secs(300);
+        assert!(!host.check_offline(start + Duration::from_secs(301), after, slow));
+        assert!(host.check_offline(start + Duration::from_secs(480), after, slow));
+
         // 0 turns the check off.
         let mut host = HostState::new("nas", start);
-        assert!(!host.check_offline(start + Duration::from_secs(86_400), Duration::ZERO));
+        assert!(!host.check_offline(start + Duration::from_secs(86_400), Duration::ZERO, every));
     }
 
     #[test]

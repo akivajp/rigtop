@@ -543,9 +543,11 @@ impl App {
     fn change_interval(&mut self, slower: bool) -> Command {
         let ms = self.interval.as_millis() as u64;
         let next = if slower {
-            (ms + 250).min(10_000)
+            // An interval from the configuration may lie outside the range
+            // of the keys; they must not move it the other way then.
+            (ms + 250).min(10_000.max(ms))
         } else {
-            ms.saturating_sub(250).max(250)
+            ms.saturating_sub(250).max(250.min(ms))
         };
         self.interval = Duration::from_millis(next);
         self.set_status(format!("interval {next} ms"));
@@ -894,5 +896,19 @@ mod tests {
         let app = app_with(Vec::new());
         assert_eq!(app.history.net_interface.as_deref(), Some("enp9s0"));
         assert_eq!(app.history.net_rx.last(1), vec![1000.0]);
+    }
+
+    #[test]
+    fn plus_and_minus_never_go_the_wrong_way() {
+        // `[sampling] interval` may be outside the range of the keys.
+        let interval = |ms| App::new(Config::default(), Duration::from_millis(ms));
+        let mut app = interval(30_000);
+        app.change_interval(true);
+        assert_eq!(app.interval, Duration::from_secs(30));
+        app.change_interval(false);
+        assert_eq!(app.interval, Duration::from_millis(29_750));
+        let mut app = interval(200);
+        app.change_interval(false);
+        assert_eq!(app.interval, Duration::from_millis(200));
     }
 }

@@ -917,6 +917,13 @@ pub fn process_details(
     Some(rows)
 }
 
+/// How old a host's latest data may get before the host counts as stale:
+/// ten seconds, or longer when samples are further apart than that.
+pub fn stale_after(interval: Duration) -> Duration {
+    const STALE_AFTER: Duration = Duration::from_secs(10);
+    STALE_AFTER.max(interval.saturating_mul(2))
+}
+
 /// Where a host goes in an overview sorted by attention: 0 for one that is
 /// unreachable or has a critical alert, 1 for one with stale data or a
 /// warning, 2 for the rest.
@@ -2066,6 +2073,13 @@ pub fn default_interface(snapshot: &Snapshot) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_host_is_stale_only_when_a_sample_is_late() {
+        let seconds = std::time::Duration::from_secs;
+        assert_eq!(stale_after(seconds(1)), seconds(10));
+        assert_eq!(stale_after(seconds(30)), seconds(60));
+    }
+
     #[test]
     fn overview_process_columns_depend_on_the_width_only() {
         use OverviewProcessColumn::{Command, Cpu, Disk, Gpu, Memory, User, Vram};

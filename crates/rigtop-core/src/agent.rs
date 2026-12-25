@@ -188,13 +188,19 @@ where
     }
 
     let mut process_limit: Option<usize> = None;
-    let mut next_poll = Instant::now() + MIN_POLL_INTERVAL;
+    let mut last_poll = Instant::now();
+    let mut next_poll = last_poll + MIN_POLL_INTERVAL;
+    let mut polled = false;
     loop {
         let timeout = next_poll.saturating_duration_since(Instant::now());
         let reply = match rx.recv_timeout(timeout) {
             Ok(Input::Command(ClientMessage::SetInterval { ms })) => {
                 interval = Duration::from_millis(ms).max(MIN_POLL_INTERVAL);
-                next_poll = Instant::now() + interval;
+                // The first sample comes at once, however long the interval:
+                // the client is waiting for it.
+                if polled {
+                    next_poll = last_poll + interval;
+                }
                 None
             }
             Ok(Input::Command(ClientMessage::SetProcessLimit { limit })) => {
@@ -239,7 +245,9 @@ where
                         message: err.to_string(),
                     },
                 };
-                next_poll = (next_poll + interval).max(Instant::now() + MIN_POLL_INTERVAL);
+                last_poll = Instant::now();
+                polled = true;
+                next_poll = (next_poll + interval).max(last_poll + MIN_POLL_INTERVAL);
                 Some(message)
             }
         };

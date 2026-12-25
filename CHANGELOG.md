@@ -7,6 +7,15 @@ include breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- Long intervals (`[sampling] interval` and `[watch] interval`): from 20 s on,
+  remote hosts never connected ("no data from the agent (timed out)"), as the
+  agent took its first sample a whole interval late; hosts showed as stale
+  between two samples; `--watch` reported hosts as unreachable when the
+  interval was longer than `offline_after`; and `+` in the TUI made an
+  interval above 10 s shorter (`-` one below 250 ms longer).
+
 ## [0.39.0] - 2026-12-23
 
 ### Added

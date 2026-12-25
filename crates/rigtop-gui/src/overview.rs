@@ -1,8 +1,6 @@
 //! The overview: one card per host, each showing the sections the user
 //! cares about most, in priority order, as far as the card has room.
 
-use std::time::Duration;
-
 use egui::text::LayoutJob;
 use egui::{Align, Color32, FontId, Layout, RichText, Sense, TextFormat, Ui, vec2};
 use rigtop_core::config::{OverviewProcessColumn, OverviewSection};
@@ -24,8 +22,6 @@ const CARD_MIN_HEIGHT: f32 = 230.0;
 const CARD_GOOD_HEIGHT: f32 = 380.0;
 /// The narrowest a card may get for that.
 const CARD_TIGHT_WIDTH: f32 = 340.0;
-/// Data older than this marks a host as stale.
-const STALE_AFTER: Duration = Duration::from_secs(10);
 /// Alerts listed on a card (the rest are summarized as "+N more").
 const MAX_ALERTS: usize = 3;
 
@@ -48,7 +44,7 @@ pub fn host_status(host: &HostEntry) -> (Color32, String) {
     }
     match state.last_update {
         None => (DIM, host.waiting_message()),
-        Some(at) if at.elapsed() > STALE_AFTER => {
+        Some(at) if at.elapsed() > view::stale_after(state.interval) => {
             (WARN, format!("no data for {}s", at.elapsed().as_secs()))
         }
         Some(_) => {
@@ -77,7 +73,7 @@ fn attention(host: &HostEntry) -> u8 {
         .unwrap_or_default();
     let stale = state
         .last_update
-        .is_some_and(|at| at.elapsed() > STALE_AFTER);
+        .is_some_and(|at| at.elapsed() > view::stale_after(state.interval));
     attention_rank(&alerts, state.connection_error.is_some(), stale)
 }
 

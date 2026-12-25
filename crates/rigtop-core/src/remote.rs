@@ -608,7 +608,9 @@ impl RemoteSource {
         let timeout = if established {
             self.interval * 3 + Duration::from_secs(5)
         } else {
-            CONNECT_TIMEOUT
+            // Agents up to 0.39 take their first sample a whole interval
+            // after they are told it.
+            CONNECT_TIMEOUT + self.interval
         };
         let deadline = Instant::now() + timeout;
         loop {
