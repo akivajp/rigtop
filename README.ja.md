@@ -17,11 +17,11 @@
 
 ## 目標
 
-- btop のように、CPU（全体・コアごと・温度・クロック）、すべての GPU、メモリ、ストレージ、ネットワーク、プロセス一覧（終了・強制終了もできる）を1画面で見られる。
-- ほかのモニターがあまり扱わない**ストレージの健康状態**を見られる: mdadm の状態と再同期の進み具合、ZFS のプール（raidz・mirror などの構成、ドライブごとの状態と読み書き・チェックサムのエラー回数、直近の scrub、データのエラー）、btrfs の RAID 構成とデバイスごとのエラー回数、NVMe の温度、SMART。ZFS の詳細は `zpool status` から読み取るため、多くの環境で root 権限は不要です。ZFS の読み込みキャッシュ（ARC）はメモリ欄に別行で表示し、解放できる分は使用中ではなく空きメモリに数えるため、ZFS を使うマシンがメモリ不足に見えることはありません。
-- プロセスごとに、GPU 使用率と VRAM（NVIDIA は NVML から。Linux の AMD・Intel はドライバから、自分のユーザーのプロセスの分だけ。使用率は最も忙しいエンジンの値なので、動画の変換ではエンコーダーの使用率になる）、ディスク I/O、動いているコンテナや仮想マシンが分かる（Docker・Podman・Kubernetes・LXC・systemd-nspawn・libvirt・Proxmox VE、Linux）。
-- CPU と GPU の消費電力の合計、ファンの回転数（系統ごとに好きな名前を付けられる）、[Network UPS Tools](#upsnetwork-ups-tools) 経由で UPS の状態が分かる。
-- **SSH だけで複数のホストを監視できる**: `rigtop --agent` が標準入出力で計測値を送るので、常駐プロセスもポート開放も要らない。
+- btop のように、CPU（全体・コアごと・温度・クロック）、すべての GPU、メモリ、ストレージ、ネットワーク、プロセス一覧（終了・強制終了もできます）を1画面で見られます。
+- ほかのモニターがあまり扱わない**ストレージの健康状態**も見られます。対象は、mdadm の状態と再同期の進み具合、ZFS のプール（raidz・mirror などの構成、ドライブごとの状態と読み書き・チェックサムのエラー回数、直近の scrub、データのエラー）、btrfs の RAID 構成とデバイスごとのエラー回数、NVMe の温度、SMART です。ZFS の詳細は `zpool status` から読み取るため、多くの環境で root 権限は不要です。ZFS の読み込みキャッシュ（ARC）はメモリ欄に別行で表示し、解放できる分は使用中ではなく空きメモリに数えるため、ZFS を使うマシンがメモリ不足に見えることはありません。
+- プロセスごとに、GPU 使用率と VRAM、ディスク I/O、動いているコンテナや仮想マシン（Linux の Docker・Podman・Kubernetes・LXC・systemd-nspawn・libvirt・Proxmox VE）が分かります。GPU の値は、NVIDIA では NVML から、Linux の AMD・Intel ではドライバから読みます（AMD・Intel は自分のユーザーのプロセスの分だけ）。使用率は最も忙しいエンジンの値なので、動画の変換ではエンコーダーの使用率になります。
+- CPU と GPU の消費電力の合計、ファンの回転数（系統ごとに好きな名前を付けられます）、[Network UPS Tools](#upsnetwork-ups-tools) 経由で UPS の状態が分かります。
+- **SSH だけで複数のホストを監視できます**。`rigtop --agent` が標準入出力で計測値を送るので、常駐プロセスもポート開放も不要です。
 
 ![NAS での rigtop の TUI: 代替処理済みセクタで SMART の警告が出たドライブ、ディスクごとの使用率と応答時間、md の RAID5 の再同期、ZFS のミラーと直近の scrub、メモリ欄の ZFS の読み込みキャッシュ（ARC）、消費電力の隣の UPS](docs/images/rigtop-tui-nas.png)
 
@@ -260,7 +260,7 @@ rigtop は OS の `ssh`（Windows では標準の OpenSSH クライアント）�
 
 - パスワードを聞かれない認証（鍵や ssh-agent）が必要です。ホスト鍵も登録済みである必要があるので、先に一度 `ssh <ホスト>` で接続してください。
 - 非対話の SSH セッション（`ssh ホスト コマンド`）では、`~/.local/bin`（インストールスクリプトの配置先）や `~/.cargo/bin` に `PATH` が通っていないことがよくあります（zsh は `~/.zshenv` しか読まず、bash は多くの場合何も読みません）。そこで `rigtop` が見つからなければ、rigtop が自動で `~/.local/bin/rigtop --agent`、次に `~/.cargo/bin/rigtop --agent` を試します。それ以外の場所に置いた場合は、ホストの `command`（`--host` なら `--remote-command`）でコマンドを指定してください。
-- Windows のホストには、OpenSSH サーバー（設定 → システム → オプション機能）が要ります。既定のシェルは cmd.exe のままにしてください（変えていなければ cmd.exe です）。Windows は SSH のセッションにシステムの `PATH` しか渡さず、Microsoft Store や Scoop が rigtop を置くユーザーの `PATH` は入りません。そこで `rigtop` が見つからなければ、rigtop が自動で Store 版（`%LOCALAPPDATA%\Microsoft\WindowsApps\rigtop.exe`）、次に Scoop 版（`%USERPROFILE%\scoop\shims\rigtop.exe`）を試します。Store 版は、その PC に誰もサインインしていなくても応答します。
+- Windows のホストには、OpenSSH サーバー（設定 → システム → オプション機能）が必要です。既定のシェルは cmd.exe のままにしてください（変えていなければ cmd.exe です）。Windows は SSH のセッションにシステムの `PATH` しか渡さず、Microsoft Store や Scoop が rigtop を置くユーザーの `PATH` は入りません。そこで `rigtop` が見つからなければ、rigtop が自動で Store 版（`%LOCALAPPDATA%\Microsoft\WindowsApps\rigtop.exe`）、次に Scoop 版（`%USERPROFILE%\scoop\shims\rigtop.exe`）を試します。Store 版は、その PC に誰もサインインしていなくても応答します。
 - 遠隔のプロセスの終了は、SSH でログインしたユーザーの権限で行われます。
 - 遠隔ホストの見出しには、通信の往復時間を表示します（`12ms`。5秒ごとに測り、500ms 以上は黄色）。回線が遅いのか、ホストが重いのかの見分けに使えます。ホスト側に rigtop 0.23 以降が必要です。
 - 手元と異なるバージョンの rigtop がインストールされているホストは、見出しにそのバージョンを表示します（`agent 0.8.2`）。新しい項目は、そのホストの rigtop を更新すると表示されます。手元より古い場合は、TUI の `u` か GUI でその表示をクリックすると、手元と同じバージョンに更新できます（TUI のオーバービューでの `u`、または GUI のタブ行の「update agents (N)…」で該当ホストをまとめて更新）。確認後、SSH 経由でリリースのインストールスクリプトを実行してエージェントの rigtop を置き換え、再接続します（`curl` か `wget` のある Linux・macOS ホスト向け）。`cargo install` やパッケージマネージャーでインストールしたものは書き換えず、更新コマンドを案内します。Windows のホストは、Microsoft Store か Scoop で更新してください。
@@ -385,7 +385,7 @@ SMART のファイルにはドライブのシリアル番号が含まれます�
 
 ## UPS（Network UPS Tools）
 
-UPS を [Network UPS Tools](https://networkupstools.org)（NUT）で管理しているマシンでは、rigtop が NUT の `upsd` の既定のアドレス（`127.0.0.1:3493`）から UPS の状態を読みます（root 権限も、ほかのソフトも要りません）。CPU パネルの CPU・GPU の消費電力の隣に、バッテリー残量と接続機器の消費電力を表示します（`UPS 100% 73W`）。GUI ではマウスを乗せると、機種・バッテリーの推定駆動時間・負荷・入力電圧も確認できます。停電は警告になります。バッテリー運転と、その間の残量低下は critical（`UPS: on battery (72%)`）、バッテリー交換・過負荷・値が読めないことは warning です。`rigtop --watch` でも通知できます。
+UPS を [Network UPS Tools](https://networkupstools.org)（NUT）で管理しているマシンでは、rigtop が NUT の `upsd` の既定のアドレス（`127.0.0.1:3493`）から UPS の状態を読みます（root 権限も、ほかのソフトも不要です）。CPU パネルの CPU・GPU の消費電力の隣に、バッテリー残量と接続機器の消費電力を表示します（`UPS 100% 73W`）。GUI ではマウスを乗せると、機種・バッテリーの推定駆動時間・負荷・入力電圧も確認できます。停電は警告になります。バッテリー運転と、その間の残量低下は critical（`UPS: on battery (72%)`）、バッテリー交換・過負荷・値が読めないことは warning です。`rigtop --watch` でも通知できます。
 
 UPS を別のマシンに接続している場合（NUT のクライアント）は、[設定](#設定)の `[ups] address = "nas:3493"` でそのホストを指定し、接続先の `upsd` がネットワーク越しに待ち受けるようにします（`upsd.conf` の `LISTEN`。既定ではローカルホストからの接続のみ受け付けます）。`address = ""` で無効化できます。遠隔ホストには rigtop 0.30 以降が必要です。
 
