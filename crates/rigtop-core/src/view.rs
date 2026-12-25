@@ -717,7 +717,13 @@ fn days_between(from: &ZonedDateTime, to: &ZonedDateTime) -> i64 {
 /// When an [`AlertEvent`] happened, as short as is clear: "14:03:12"
 /// today, "Tue 14:03" this week, "Oct 21 14:03" before.
 pub fn event_time(at_ms: u64, now: SystemTime) -> String {
-    let at = local(SystemTime::UNIX_EPOCH + Duration::from_millis(at_ms));
+    // Not by way of `SystemTime`: Windows' cannot hold every `at_ms`, and
+    // the addition panics.
+    let at = i64::try_from(at_ms)
+        .ok()
+        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+        .unwrap_or(Timestamp::MAX)
+        .to_zoned_datetime(TimeZone::system());
     let days = days_between(&at, &local(now));
     if days == 0 {
         at.strftime("%H:%M:%S").to_string()
@@ -2651,7 +2657,9 @@ mod tests {
         assert!(event_time(ms(week_ago), now).contains(' '));
         assert_ne!(event_time(ms(week_ago), now).len(), 8);
         // A damaged log must not stop the program.
-        assert!(!event_time(u64::MAX, now).is_empty());
+        for at_ms in [u64::MAX, i64::MAX as u64, 0] {
+            assert!(!event_time(at_ms, now).is_empty());
+        }
     }
 
     #[test]
