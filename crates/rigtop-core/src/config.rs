@@ -1029,9 +1029,7 @@ impl Config {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(io_err)?;
         }
-        let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, text).map_err(io_err)?;
-        fs::rename(&tmp, path).map_err(io_err)
+        replace_file(path, &text).map_err(io_err)
     }
 
     /// Replaces the `[[hosts]]` of the configuration file at `path` with
@@ -1262,9 +1260,20 @@ fn edit_file(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(io_err)?;
     }
+    replace_file(path, &edited).map_err(io_err)
+}
+
+/// Writes `text` to a temporary sibling of `path` and renames it into place.
+/// A symlink (e.g. into a dotfiles repository) stays one, with the file it
+/// points to replaced, and the file keeps its permissions.
+fn replace_file(path: &Path, text: &str) -> io::Result<()> {
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, edited).map_err(io_err)?;
-    fs::rename(&tmp, path).map_err(io_err)
+    fs::write(&tmp, text)?;
+    if let Ok(metadata) = fs::metadata(&path) {
+        fs::set_permissions(&tmp, metadata.permissions())?;
+    }
+    fs::rename(&tmp, &path)
 }
 
 /// How often [`ConfigWatcher::poll`] looks at the file.
@@ -1814,5 +1823,29 @@ interval_secs = 60
         // An empty name removes the label.
         assert_eq!(back.label_for("nct6686:nct6683.2592/fan1"), None);
         assert!(!path.with_extension("toml.tmp").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_keeps_a_symlink_and_the_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // A dotfiles repository: ~/.config/rigtop/config.toml links into it.
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("dotfiles.toml");
+        let link = tmp.path().join("config.toml");
+        fs::write(&real, "# mine\n").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink("dotfiles.toml", &link).unwrap();
+        let tui = TuiConfig {
+            show_widgets: false,
+            ..Default::default()
+        };
+        Config::save_tui(&link, &tui).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        let text = fs::read_to_string(&real).unwrap();
+        assert!(text.contains("show_widgets = false"), "{text}");
+        let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the file may hold tokens");
     }
 }

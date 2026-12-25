@@ -22,6 +22,9 @@ include breaking changes).
 - A `[watch] command` or widget command that leaves a program running in the
   background held up everything after it, beyond its timeout: later alerts
   were not sent. Output that is not UTF-8 is shown instead of nothing.
+- Saving settings (`v` and the process table in the TUI, hosts and sensors in
+  the GUI) replaced a symlinked `config.toml` (dotfiles) with a plain file,
+  and made a private one readable by others.
 
 ## [0.39.0] - 2026-12-23
 
