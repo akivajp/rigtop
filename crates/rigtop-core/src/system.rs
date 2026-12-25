@@ -428,6 +428,10 @@ const COMM_LEN: usize = 15;
 /// program in its command line says more. `leading` is the start of the
 /// command line: the program, then (for a script) the script.
 fn full_name(name: &str, leading: &[&str]) -> String {
+    // Cut in the middle of a character: what is left of it became U+FFFD.
+    let whole = name.trim_end_matches('\u{fffd}');
+    let cut = name.len() == COMM_LEN
+        || (whole.len() < name.len() && (COMM_LEN - 3..COMM_LEN).contains(&whole.len()));
     let file = |arg: &str| {
         arg.rsplit(['/', '\\'])
             .next()
@@ -441,10 +445,10 @@ fn full_name(name: &str, leading: &[&str]) -> String {
         return program;
     }
     // A script's name is the kernel name too: `python3 /usr/bin/networkd-dispatcher`.
-    if cfg!(target_os = "linux") && name.len() == COMM_LEN {
+    if cfg!(target_os = "linux") && cut {
         for arg in leading {
             let file = file(arg);
-            if file.len() > name.len() && file.starts_with(name) {
+            if file.len() > whole.len() && file.starts_with(whole) {
                 return file;
             }
         }
@@ -525,6 +529,12 @@ mod tests {
         // Kernel threads have no command line.
         assert_eq!(full_name("kworker/0:1H-ev", &[]), "kworker/0:1H-ev");
         assert_eq!(full_name("MainThread", &[]), "MainThread");
+        // "a日本語日本" cut at 15 bytes, inside its last character.
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            full_name("a日本語日\u{fffd}", &["/opt/a日本語日本"]),
+            "a日本語日本"
+        );
     }
 
     #[test]

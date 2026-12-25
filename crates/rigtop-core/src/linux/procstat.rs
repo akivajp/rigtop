@@ -24,7 +24,10 @@ pub struct ProcStat {
 
 /// The thread count and nice value of `pid`, from one read of its `stat`.
 pub fn read(roots: &SysRoots, pid: u32) -> Option<ProcStat> {
-    let text = fs::read_to_string(roots.proc.join(pid.to_string()).join("stat")).ok()?;
+    // Bytes, not text: the name in it is cut at 15 bytes, which can be in the
+    // middle of a character.
+    let bytes = fs::read(roots.proc.join(pid.to_string()).join("stat")).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
     Some(ProcStat {
         threads: parse_thread_count(&text),
         nice: parse_nice(&text),
@@ -77,5 +80,23 @@ mod tests {
         };
         assert_eq!(thread_count(&roots, 7), Some(3));
         assert_eq!(thread_count(&roots, 8), None);
+    }
+
+    #[test]
+    fn a_name_cut_inside_a_character_does_not_hide_the_counts() {
+        // The kernel keeps 15 bytes of a name, wherever that cuts it.
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = SysRoots {
+            sys: tmp.path().join("sys"),
+            proc: tmp.path().to_owned(),
+        };
+        let dir = tmp.path().join("42");
+        fs::create_dir_all(&dir).unwrap();
+        let mut line = b"42 (a".to_vec();
+        line.extend(&"日本語日本".as_bytes()[..14]);
+        line.extend(b") S 1 42 42 0 -1 4194560 1 0 0 0 5 5 0 0 20 5 7 0 100 0 0");
+        fs::write(dir.join("stat"), line).unwrap();
+        let stat = read(&roots, 42).unwrap();
+        assert_eq!((stat.threads, stat.nice), (Some(7), Some(5)));
     }
 }

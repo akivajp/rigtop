@@ -17,8 +17,9 @@ pub struct MountEntry {
 
 /// Reads `/proc/mounts`. Returns an empty list if it cannot be read.
 pub fn read_mounts(roots: &SysRoots) -> Vec<MountEntry> {
-    fs::read_to_string(roots.proc.join("mounts"))
-        .map(|text| parse(&text))
+    // One mount point in another encoding must not hide all the others.
+    fs::read(roots.proc.join("mounts"))
+        .map(|bytes| parse(&String::from_utf8_lossy(&bytes)))
         .unwrap_or_default()
 }
 
@@ -69,5 +70,19 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].fs_type, "btrfs");
         assert_eq!(entries[1].mount_point, "/mnt/my disk");
+    }
+
+    #[test]
+    fn a_mount_point_that_is_not_utf8_does_not_hide_the_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = SysRoots {
+            sys: tmp.path().join("sys"),
+            proc: tmp.path().to_owned(),
+        };
+        let table = b"/dev/sda1 / btrfs rw 0 0\n/dev/sdb1 /mnt/caf\xe9 vfat rw 0 0\n";
+        fs::write(tmp.path().join("mounts"), table).unwrap();
+        let mounts = read_mounts(&roots);
+        assert_eq!(mounts.len(), 2);
+        assert_eq!(mounts[0].mount_point, "/");
     }
 }

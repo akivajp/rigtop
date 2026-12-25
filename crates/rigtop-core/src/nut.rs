@@ -96,15 +96,19 @@ impl Connection {
 
     /// One line of the answer, without its line break.
     fn line(&mut self) -> Result<String, RequestError> {
-        let mut line = String::new();
+        // Bytes, not text: some UPSes put other encodings (or garbage) in
+        // their model or serial number.
+        let mut line = Vec::new();
         let read = (&mut self.reader)
             .take(MAX_LINE)
-            .read_line(&mut line)
+            .read_until(b'\n', &mut line)
             .map_err(|err| RequestError::Io(reason(&err)))?;
         if read == 0 {
             return Err(RequestError::Io("upsd closed the connection".to_owned()));
         }
-        Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+        Ok(String::from_utf8_lossy(&line)
+            .trim_end_matches(['\r', '\n'])
+            .to_owned())
     }
 }
 
@@ -436,6 +440,10 @@ mod tests {
     /// A fake upsd answering `answers` in turn, one per request line, on one
     /// connection; returns its address.
     fn fake_upsd(answers: Vec<&'static str>) -> String {
+        fake_upsd_bytes(answers.into_iter().map(str::as_bytes).collect())
+    }
+
+    fn fake_upsd_bytes(answers: Vec<&'static [u8]>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
         thread::spawn(move || {
@@ -447,10 +455,23 @@ mod tests {
                 if reader.read_line(&mut request).unwrap_or(0) == 0 {
                     return;
                 }
-                writer.write_all(answer.as_bytes()).unwrap();
+                writer.write_all(answer).unwrap();
             }
         });
         address
+    }
+
+    #[test]
+    fn a_model_that_is_not_utf8_does_not_lose_the_ups() {
+        let address = fake_upsd_bytes(vec![
+            b"BEGIN LIST UPS\nUPS ups \"\"\nEND LIST UPS\n",
+            b"BEGIN LIST VAR ups\nVAR ups device.model \"Protect\xae 700\"\n\
+              VAR ups battery.charge \"72\"\nEND LIST VAR ups\n",
+        ]);
+        let list = NutReader::new(&address).read(Instant::now());
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].charge_percent, Some(72.0));
+        assert_eq!(list[0].model.as_deref(), Some("Protect\u{fffd} 700"));
     }
 
     #[test]

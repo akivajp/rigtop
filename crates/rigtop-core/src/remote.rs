@@ -185,11 +185,18 @@ impl Connection {
         thread::Builder::new()
             .name("rigtop-remote-reader".to_owned())
             .spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let Ok(line) = line else { break };
+                let mut reader = BufReader::new(stdout);
+                let mut line = Vec::new();
+                loop {
+                    line.clear();
+                    match reader.read_until(b'\n', &mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
                     // Lines that are not protocol messages (e.g. a login
-                    // banner printed by a shell profile) are skipped.
-                    let incoming = match serde_json::from_str::<AgentMessage>(&line) {
+                    // banner printed by a shell profile, in any encoding)
+                    // are skipped.
+                    let incoming = match serde_json::from_slice::<AgentMessage>(&line) {
                         Ok(AgentMessage::Pong { id }) => Incoming::Pong {
                             id,
                             at: Instant::now(),
@@ -925,5 +932,19 @@ mod tests {
             crate::view::version_note(&snapshot).as_deref(),
             Some("agent 0.8.2")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_banner_that_is_not_utf8_is_skipped() {
+        // A login message in Shift_JIS before the agent's greeting.
+        let mut source = RemoteSource::new(sh_target(
+            r#"printf '\202\261\202\361\n'
+               echo '{"type":"hello","protocol":1,"version":"0.39.0"}'
+               echo '{"type":"snapshot","snapshot":{"host":{"hostname":"nas"}}}'
+               sleep 5"#,
+            &[],
+        ));
+        assert_eq!(source.poll().unwrap().host.hostname, "nas");
     }
 }

@@ -15,6 +15,10 @@ include breaking changes).
   between two samples; `--watch` reported hosts as unreachable when the
   interval was longer than `offline_after`; and `+` in the TUI made an
   interval above 10 s shorter (`-` one below 250 ms longer).
+- Text that is not UTF-8 no longer hides what comes with it: a login message
+  of a remote host (the host never connected), a UPS's model name (no UPS
+  shown), a mount point (btrfs filesystems without theirs) and process names
+  Linux cut in the middle of a character (no thread count and nice value).
 
 ## [0.39.0] - 2026-12-23
 
