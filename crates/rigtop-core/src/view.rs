@@ -1567,6 +1567,10 @@ pub fn alerts_with(snapshot: &Snapshot, limits: &AlertsConfig) -> Vec<Alert> {
     if memory.total_bytes > 0 && reached(percent, limits.memory_warning_percent) {
         add(Severity::Warning, format!("memory {percent:.0}% used"));
     }
+    let percent = memory.swap_used_bytes as f64 / memory.swap_total_bytes.max(1) as f64 * 100.0;
+    if memory.swap_total_bytes > 0 && reached(percent, limits.swap_warning_percent) {
+        add(Severity::Warning, format!("swap {percent:.0}% used"));
+    }
     if let Some(ecc) = memory.ecc {
         if ecc.uncorrected > 0 {
             add(
@@ -4188,6 +4192,29 @@ mod tests {
         );
         snapshot.memory.oom_kills = vec![kill(None)];
         assert_eq!(texts(&snapshot, &vram)[0].1, "OOM killer stopped a process");
+    }
+
+    #[test]
+    fn swap_alert_is_off_until_a_threshold_is_set() {
+        use crate::snapshot::MemoryStats;
+        let with_swap = |used, total| Snapshot {
+            memory: MemoryStats {
+                swap_used_bytes: used,
+                swap_total_bytes: total,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let config: AlertsConfig = toml::from_str("swap_warning_percent = 80").unwrap();
+        assert!(alerts_with(&with_swap(100, 100), &AlertsConfig::default()).is_empty());
+        assert!(alerts_with(&with_swap(79, 100), &config).is_empty());
+        let alerts = alerts_with(&with_swap(80, 100), &config);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].severity, Severity::Warning);
+        assert_eq!(alerts[0].text, "swap 80% used");
+        // No swap at all, or a broken value: nothing to warn about.
+        assert!(alerts_with(&with_swap(0, 0), &config).is_empty());
+        assert!(alerts_with(&with_swap(5, 0), &config).is_empty());
     }
 
     #[test]

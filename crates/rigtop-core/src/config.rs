@@ -35,6 +35,7 @@
 //! drive_warning_celsius = 70  # SMART or NVMe sensor
 //! network_errors_warning = 1  # interface errors in the last hour (Linux)
 //! memory_warning_percent = 90 # memory in use (without cache)
+//! swap_warning_percent = 0    # swap in use; off by default
 //! memory_ecc_corrected_warning = 1  # corrected ECC errors since boot (Linux EDAC)
 //! gpu_memory_warning_percent = 0  # VRAM; off: frameworks reserve most of it
 //! memory_pressure_warning_percent = 10  # time tasks waited for memory (Linux)
@@ -638,6 +639,9 @@ pub struct AlertsConfig {
     pub network_errors_warning: u64,
     /// Memory in use (%, page cache not counted) for a warning.
     pub memory_warning_percent: f64,
+    /// Swap in use (%) for a warning. Off by default: pages that went out
+    /// long ago and are never needed fill swap without slowing anything.
+    pub swap_warning_percent: f64,
     /// Corrected ECC errors of the system memory since boot for a warning
     /// (a module that keeps needing corrections may be failing).
     /// Uncorrected errors are always critical.
@@ -671,6 +675,7 @@ impl Default for AlertsConfig {
             drive_warning_celsius: 70.0,
             network_errors_warning: 1,
             memory_warning_percent: 90.0,
+            swap_warning_percent: 0.0,
             memory_ecc_corrected_warning: 1,
             gpu_memory_warning_percent: 0.0,
             memory_pressure_warning_percent: 10.0,

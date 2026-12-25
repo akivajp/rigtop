@@ -422,6 +422,7 @@ gpu_memory_warning_celsius = 100  # VRAM の温度（GDDR6X は 110°C で速度
 drive_warning_celsius = 70  # SMART か NVMe のセンサー
 network_errors_warning = 1  # 直近1時間のネットワークインターフェースのエラー数（Linux）。ケーブル・ポート・トランシーバーの不良
 memory_warning_percent = 90 # 使用中のメモリ（キャッシュと、ZFS の ARC のうち手放せる分を除く）
+swap_warning_percent = 0    # 使用中のスワップ（例: 80）。埋まっているだけでは遅くならないので既定は無効
 memory_ecc_corrected_warning = 1  # 起動後に訂正された ECC エラーの数（Linux の EDAC）。訂正できなかったものは常に critical
 gpu_memory_warning_percent = 0  # VRAM。PyTorch や JAX などは先に大半を確保するので既定は無効
 memory_pressure_warning_percent = 10  # 直近1分でメモリ待ちのタスクがいた時間の割合（Linux）

@@ -410,6 +410,7 @@ gpu_memory_warning_celsius = 100  # VRAM junction (GDDR6X slows down at 110)
 drive_warning_celsius = 70  # SMART or NVMe sensor
 network_errors_warning = 1  # network interface errors in the last hour (Linux): cable, port, transceiver
 memory_warning_percent = 90 # memory in use (without cache, nor the ZFS ARC it can free)
+swap_warning_percent = 0    # swap in use, e.g. 80; off: full swap alone slows nothing down
 memory_ecc_corrected_warning = 1  # corrected ECC errors since boot (Linux EDAC); uncorrected ones are critical
 gpu_memory_warning_percent = 0  # VRAM; off: PyTorch, JAX etc. reserve most of it
 memory_pressure_warning_percent = 10  # time tasks waited for memory, last minute (Linux)

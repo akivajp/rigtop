@@ -19,6 +19,8 @@ include breaking changes).
 - `--colors 256`, or `[tui] colors = "256"`, draws the TUI in the 256-color
   palette, for terminals without 24-bit colors (macOS's Terminal before
   macOS 26).
+- `[alerts] swap_warning_percent` warns when this much of the swap is in use
+  (TUI, GUI and `--watch`). Off by default.
 
 ### Fixed
 
