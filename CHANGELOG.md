@@ -46,7 +46,9 @@ include breaking changes).
   were not sent. Output that is not UTF-8 is shown instead of nothing.
 - Saving settings (`v` and the process table in the TUI, hosts and sensors in
   the GUI) replaced a symlinked `config.toml` (dotfiles) with a plain file,
-  and made a private one readable by others.
+  and made a private one readable by others. If the link leads to a place
+  that cannot be written to, the settings are no longer saved, and a message
+  says so.
 - Updating rigtop on a host (`u`) where Homebrew installed it replaced
   Homebrew's link instead of pointing to `brew upgrade rigtop`.
 - An update to a release that does not run on the system (glibc older than
