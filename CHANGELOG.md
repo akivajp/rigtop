@@ -16,6 +16,9 @@ include breaking changes).
   the TUI, the triangles and "fold all" in the GUI. A folded process shows
   what it and the processes under it use together, and how many those are;
   ending, pausing and renicing still reach only the process itself.
+- `--colors 256`, or `[tui] colors = "256"`, draws the TUI in the 256-color
+  palette, for terminals without 24-bit colors (macOS's Terminal before
+  macOS 26).
 
 ### Fixed
 

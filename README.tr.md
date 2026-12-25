@@ -167,6 +167,8 @@ rigtop --help   # options (--interval-ms, --config, --host, --dump-json, ...)
 
 Fare desteği açıkken çoğu terminal Shift+sürükle ile metin seçer.
 
+Terminalin 24 bit renkleri desteklemesi gerekir. Renkler yanlış görünüyorsa (örneğin macOS 26 öncesindeki Terminal'de), 256 renkli paleti kullanmak için rigtop'u `--colors 256` ile başlatın veya [yapılandırma](#yapılandırma) dosyasında `[tui] colors = "256"` ayarlayın.
+
 Birden çok işlemin toplamı, işlemlerin paylaştığı belleği (örneğin kütüphaneleri) her işlem için ayrı ayrı sayar; bu yüzden gerçekte birlikte kullandıklarından fazladır. Bu, programlar, konteynerler ve katlanmış işlemler için, GUI'de de geçerlidir.
 
 ### GUI
@@ -441,6 +443,7 @@ processes = []         # programs to announce the exit of, e.g. ["train.py"]
 # Boxes of the host view not to draw (also toggled with `v`).
 hidden_panels = []   # e.g. ["gpu", "network"]
 show_widgets = true  # the widget column (`w`)
+colors = "truecolor" # or "256", for terminals without 24-bit colors (--colors wins over it)
 # The process table as the keys leave it, kept by rigtop: the sort column
 # ("pid", "name", "threads", "user", "container", "memory", "cpu", "disk",
 # "gpu", "vram"), the tree (`e`), kernel threads (`t`), containers (`C`),

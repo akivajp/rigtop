@@ -341,6 +341,19 @@ impl Default for ProcessView {
     }
 }
 
+/// The colors the terminal UI uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Colors {
+    /// 24-bit colors.
+    #[default]
+    #[serde(rename = "truecolor")]
+    Truecolor,
+    /// The nearest ones of the 256-color palette, for terminals without
+    /// 24-bit colors.
+    #[serde(rename = "256")]
+    Palette256,
+}
+
 /// Settings of the terminal UI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -363,6 +376,8 @@ pub struct TuiConfig {
     pub containers: bool,
     /// Processes added up by name (`G`).
     pub groups: bool,
+    /// The colors to use (also `--colors`).
+    pub colors: Colors,
 }
 
 impl Default for TuiConfig {
@@ -376,6 +391,7 @@ impl Default for TuiConfig {
             kernel_threads: false,
             containers: false,
             groups: false,
+            colors: Colors::Truecolor,
         }
     }
 }
@@ -1499,6 +1515,21 @@ mod tests {
         Config::save_tui(&path, &tui).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains("sort"), "{text}");
+    }
+
+    #[test]
+    fn terminal_colors_are_chosen_and_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        assert_eq!(TuiConfig::default().colors, Colors::Truecolor);
+        fs::write(&path, "[tui]\ncolors = \"256\"\n").unwrap();
+        let tui = Config::load(&path).unwrap().tui;
+        assert_eq!(tui.colors, Colors::Palette256);
+        // What the keys change is saved next to it.
+        Config::save_tui(&path, &TuiConfig { tree: true, ..tui }).unwrap();
+        let tui = Config::load(&path).unwrap().tui;
+        assert!(tui.tree && tui.colors == Colors::Palette256);
+        assert!(toml::from_str::<Config>("[tui]\ncolors = \"16\"\n").is_err());
     }
 
     #[test]

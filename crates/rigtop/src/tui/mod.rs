@@ -4,6 +4,7 @@ mod alert_log;
 mod app;
 mod graph;
 mod overview;
+mod palette;
 mod ui;
 mod update;
 mod widget_panel;
@@ -21,7 +22,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use rigtop_core::config::ConfigWatcher;
-use rigtop_core::config::{OverviewSection, UpdatesConfig};
+use rigtop_core::config::{Colors, OverviewSection, UpdatesConfig};
 use rigtop_core::demo::DemoSource;
 use rigtop_core::hosts::{HostKind, HostSpec};
 use rigtop_core::public_ip::PublicIpLookup;
@@ -121,6 +122,8 @@ struct Reload {
     host_specs: HostSpecs,
     /// `--interval-ms`, over `[sampling] interval`.
     interval_override: Option<Duration>,
+    /// `--colors`, over `[tui] colors`.
+    colors_override: Option<Colors>,
     /// Made-up hosts (`--demo`): no release checks.
     demo: bool,
 }
@@ -131,6 +134,10 @@ impl Reload {
     fn interval(&self) -> Duration {
         self.interval_override
             .unwrap_or(self.config.sampling.poll_interval())
+    }
+
+    fn colors(&self) -> Colors {
+        self.colors_override.unwrap_or(self.config.tui.colors)
     }
 }
 
@@ -185,12 +192,14 @@ impl Releases {
 /// Runs the TUI until the user quits. With several hosts (this machine plus
 /// remote ones) it starts on the overview, with a tab per host. Edits to
 /// `config_path` are applied while running. `interval_override` is
-/// `--interval-ms`, over the configuration. `exe` is the running program,
+/// `--interval-ms` and `colors_override` `--colors`, over the configuration.
+/// `exe` is the running program,
 /// which `U` replaces with a new release.
 pub fn run(
     config: Config,
     config_path: Option<PathBuf>,
     interval_override: Option<Duration>,
+    colors_override: Option<Colors>,
     host_specs: HostSpecs,
     exe: Option<PathBuf>,
     demo: bool,
@@ -234,6 +243,7 @@ pub fn run(
         config,
         host_specs,
         interval_override,
+        colors_override,
         demo,
     };
 
@@ -448,6 +458,9 @@ fn event_loop(
                         widgets: !widgets.is_empty(),
                     };
                     ui::draw_help(frame, body, context);
+                }
+                if reload.colors() == Colors::Palette256 {
+                    palette::to_256(frame.buffer_mut());
                 }
             })?;
             dirty = false;
@@ -1038,6 +1051,7 @@ mod tests {
             config: Config::default(),
             host_specs: Box::new(|_| Vec::new()),
             interval_override: None,
+            colors_override: None,
             demo: false,
         };
         let mut press = |screen: &mut Screen, code| {
@@ -1074,6 +1088,7 @@ mod tests {
             config: config.clone(),
             host_specs: Box::new(move |_| vec![spec("local"), spec("nas")]),
             interval_override: None,
+            colors_override: None,
             demo: true,
         };
         let ask = |index| {

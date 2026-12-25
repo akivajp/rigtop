@@ -17,10 +17,28 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use rigtop_core::agent::run_agent;
+use rigtop_core::config::Colors;
 use rigtop_core::hosts::host_specs;
 use rigtop_core::{Config, DataSource, LocalSource, MIN_POLL_INTERVAL};
+
+/// Values of `--colors`.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ColorsArg {
+    Truecolor,
+    #[value(name = "256")]
+    Palette256,
+}
+
+impl From<ColorsArg> for Colors {
+    fn from(colors: ColorsArg) -> Self {
+        match colors {
+            ColorsArg::Truecolor => Colors::Truecolor,
+            ColorsArg::Palette256 => Colors::Palette256,
+        }
+    }
+}
 
 /// Command-line options.
 #[derive(Debug, Parser)]
@@ -69,6 +87,12 @@ struct Cli {
     /// configured hosts (to try the interface, or for screenshots).
     #[arg(long, conflicts_with_all = ["agent", "dump_json", "hosts", "test_alert"])]
     demo: bool,
+
+    /// Colors of the terminal UI [default: `[tui] colors` of the
+    /// configuration, else truecolor]: 256 is for terminals without 24-bit
+    /// colors, such as macOS's Terminal before macOS 26.
+    #[arg(long, value_name = "COLORS", conflicts_with_all = ["agent", "dump_json", "watch", "test_alert"])]
+    colors: Option<ColorsArg>,
 
     /// Watch this machine and the configured hosts without a screen, and run
     /// the `[watch] command` of the configuration when an alert appears or
@@ -158,7 +182,15 @@ fn main() -> Result<()> {
     if cli.watch {
         return watch::run(config, config_path, specs, interval_override);
     }
-    tui::run(config, config_path, interval_override, specs, exe, cli.demo)
+    tui::run(
+        config,
+        config_path,
+        interval_override,
+        cli.colors.map(Colors::from),
+        specs,
+        exe,
+        cli.demo,
+    )
 }
 
 /// `--edit-config`: opens the configuration file in an editor and says

@@ -75,6 +75,7 @@
 #[tui]
 #hidden_panels = []                 # e.g. ["gpu", "network"]
 #show_widgets = true
+#colors = "truecolor"               # or "256", for terminals without 24-bit colors
 # The process table, as the keys leave it: the sort column ("pid", "name",
 # "threads", "user", "container", "memory", "cpu", "disk", "gpu", "vram"),
 # the tree, kernel threads, the per-container summary and the processes

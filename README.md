@@ -169,6 +169,8 @@ From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options
 
 With mouse support on, most terminals select text with Shift+drag.
 
+The terminal needs 24-bit colors. Where they come out wrong, such as in macOS's Terminal before macOS 26, start rigtop with `--colors 256`, or set `[tui] colors = "256"` in the [configuration](#configuration), to use the 256-color palette.
+
 Totals of several processes count memory the processes share (libraries, for example) once for each of them, so they are more than the processes really take together. This goes for programs, containers and folded processes, in the GUI as well.
 
 ### GUI
@@ -439,6 +441,7 @@ processes = []         # programs to announce the exit of, e.g. ["train.py"]
 # Boxes of the host view not to draw (also toggled with `v`).
 hidden_panels = []   # e.g. ["gpu", "network"]
 show_widgets = true  # the widget column (`w`)
+colors = "truecolor" # or "256", for terminals without 24-bit colors (--colors wins over it)
 # The process table as the keys leave it, kept by rigtop: the sort column
 # ("pid", "name", "threads", "user", "container", "memory", "cpu", "disk",
 # "gpu", "vram"), the tree (`e`), kernel threads (`t`), containers (`C`),
