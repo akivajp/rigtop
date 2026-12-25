@@ -1301,12 +1301,21 @@ pub(crate) fn replace_file(path: &Path, text: &str) -> io::Result<()> {
 /// How often [`ConfigWatcher::poll`] looks at the file.
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How long a changed file must stay the same before it is read.
+const SETTLE: Duration = Duration::from_millis(200);
+
+/// Modification time and size of a file.
+type Stamp = (Option<SystemTime>, u64);
+
 /// Notices when the configuration file changes, so a running rigtop can
 /// apply the edits without a restart.
 pub struct ConfigWatcher {
     path: PathBuf,
     /// Modification time and size when last seen (`None`: no file).
-    stamp: Option<(Option<SystemTime>, u64)>,
+    stamp: Option<Stamp>,
+    /// A change seen but not read yet: many editors empty the file, then
+    /// write it, and an empty one would reset every setting.
+    changing: Option<Stamp>,
     last_check: Instant,
     interval: Duration,
 }
@@ -1316,6 +1325,7 @@ impl ConfigWatcher {
     pub fn new(path: PathBuf) -> Self {
         Self {
             stamp: file_stamp(&path),
+            changing: None,
             path,
             last_check: Instant::now(),
             interval: WATCH_INTERVAL,
@@ -1331,29 +1341,48 @@ impl ConfigWatcher {
     /// itself wrote to it.
     pub fn mark_seen(&mut self) {
         self.stamp = file_stamp(&self.path);
+        self.changing = None;
     }
 
     /// When the file changed since the previous call, its new contents (or
     /// why they cannot be used, e.g. a file saved half-way). `None` when
-    /// unchanged, checked less than a second ago, or removed: a missing
-    /// file keeps the configuration in use rather than resetting it.
+    /// unchanged, still being written, checked less than a second ago, or
+    /// removed: a missing file keeps the configuration in use rather than
+    /// resetting it.
     pub fn poll(&mut self) -> Option<Result<Config, ConfigError>> {
-        if self.last_check.elapsed() < self.interval {
+        let wait = match self.changing {
+            Some(_) => self.interval.min(SETTLE),
+            None => self.interval,
+        };
+        if self.last_check.elapsed() < wait {
             return None;
         }
         self.last_check = Instant::now();
         let stamp = file_stamp(&self.path);
-        if stamp == self.stamp {
+        if stamp == self.stamp || stamp.is_none() {
+            self.stamp = stamp;
+            self.changing = None;
+            return None;
+        }
+        if stamp != self.changing {
+            self.changing = stamp;
+            return None;
+        }
+        let config = Config::load(&self.path);
+        let after = file_stamp(&self.path);
+        if after != stamp {
+            // Written while it was read: once more when it settles.
+            self.changing = after;
             return None;
         }
         self.stamp = stamp;
-        stamp?;
-        Some(Config::load(&self.path))
+        self.changing = None;
+        Some(config)
     }
 }
 
 /// Modification time and size of `path`, if it exists.
-fn file_stamp(path: &Path) -> Option<(Option<SystemTime>, u64)> {
+fn file_stamp(path: &Path) -> Option<Stamp> {
     let metadata = fs::metadata(path).ok()?;
     Some((metadata.modified().ok(), metadata.len()))
 }
@@ -1558,11 +1587,13 @@ mod tests {
 
         // A different size, so the change shows even where file times are coarse.
         fs::write(&path, "[alerts]\ncpu_warning_celsius = 100\n").unwrap();
+        assert!(watcher.poll().is_none(), "it may still be being written");
         let config = watcher.poll().unwrap().unwrap();
         assert_eq!(config.alerts.cpu_warning_celsius, 100.0);
         assert!(watcher.poll().is_none(), "reported once");
 
         fs::write(&path, "[alerts\n").unwrap();
+        assert!(watcher.poll().is_none());
         assert!(
             watcher.poll().unwrap().is_err(),
             "a broken file is an error"
@@ -1572,6 +1603,30 @@ mod tests {
             watcher.poll().is_none(),
             "removing the file changes nothing"
         );
+    }
+
+    #[test]
+    fn watcher_waits_for_an_editor_to_finish_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        fs::write(&path, "[alerts]\ncpu_warning_celsius = 90\n").unwrap();
+        let mut watcher = ConfigWatcher::new(path.clone());
+        watcher.interval = Duration::ZERO;
+        // Emptied first, as editors that write in place do...
+        fs::write(&path, "").unwrap();
+        assert!(watcher.poll().is_none(), "not the default settings");
+        // ...then the beginning, then all of it.
+        fs::write(&path, "[alerts]\n").unwrap();
+        assert!(watcher.poll().is_none());
+        fs::write(&path, "[alerts]\ncpu_warning_celsius = 100\n").unwrap();
+        assert!(watcher.poll().is_none());
+        let config = watcher.poll().unwrap().unwrap();
+        assert_eq!(config.alerts.cpu_warning_celsius, 100.0);
+
+        // A file that stays empty does mean the defaults.
+        fs::write(&path, "").unwrap();
+        assert!(watcher.poll().is_none());
+        assert_eq!(watcher.poll().unwrap().unwrap(), Config::default());
     }
 
     #[test]

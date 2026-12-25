@@ -42,6 +42,9 @@ include breaking changes).
   their files or lose the change.
 - Alerts that lasted through a restart were sent again when the alert history
   had been trimmed since they appeared (after 1000 events).
+- Every setting went back to its default for a moment when an editor saved the
+  configuration by emptying the file first. Edits are read once the file has
+  stopped changing.
 
 ## [0.39.0] - 2026-12-23
 
