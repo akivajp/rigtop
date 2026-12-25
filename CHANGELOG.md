@@ -38,6 +38,8 @@ include breaking changes).
 - Absurd numbers from a remote host no longer make error counts of btrfs and
   ZFS devices wrap round to "no errors", nor stop the agent (an endless time
   between lookups of the public address).
+- Two rigtops saving settings or snoozed alerts at the same moment could mix
+  their files or lose the change.
 
 ## [0.39.0] - 2026-12-23
 

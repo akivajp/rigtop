@@ -106,8 +106,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -1266,14 +1267,35 @@ fn edit_file(
 /// Writes `text` to a temporary sibling of `path` and renames it into place.
 /// A symlink (e.g. into a dotfiles repository) stays one, with the file it
 /// points to replaced, and the file keeps its permissions.
-fn replace_file(path: &Path, text: &str) -> io::Result<()> {
+///
+/// The temporary file has a name of its own, so that two front-ends saving
+/// at once (the GUI, the TUI, `--watch`) never write into the same one.
+pub(crate) fn replace_file(path: &Path, text: &str) -> io::Result<()> {
+    static SERIAL: AtomicU32 = AtomicU32::new(0);
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, text)?;
-    if let Ok(metadata) = fs::metadata(&path) {
-        fs::set_permissions(&tmp, metadata.permissions())?;
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
+    let tmp = path.with_file_name(name);
+    let write = || {
+        let mut file = fs::File::create(&tmp)?;
+        // Before the contents, which others may not be allowed to read.
+        if let Ok(metadata) = fs::metadata(&path) {
+            fs::set_permissions(&tmp, metadata.permissions())?;
+        }
+        file.write_all(text.as_bytes())?;
+        drop(file);
+        fs::rename(&tmp, &path)
+    };
+    let result = write();
+    if result.is_err() {
+        // Nobody else will: the next save picks another name.
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, &path)
+    result
 }
 
 /// How often [`ConfigWatcher::poll`] looks at the file.
@@ -1822,7 +1844,32 @@ interval_secs = 60
         assert_eq!(back.label_for("k10temp:0000:00:18.3/temp3"), Some("CCD1"));
         // An empty name removes the label.
         assert_eq!(back.label_for("nct6686:nct6683.2592/fan1"), None);
-        assert!(!path.with_extension("toml.tmp").exists());
+        let files = fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(files, 1, "no temporary file left");
+    }
+
+    // On Windows a rename onto a file somebody has open can be refused.
+    #[cfg(unix)]
+    #[test]
+    fn saving_at_the_same_time_never_mixes_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("snoozed.json");
+        let texts: Vec<String> = (0..4)
+            .map(|i| i.to_string().repeat(100_000 * (i + 1)))
+            .collect();
+        replace_file(&path, &texts[0]).unwrap();
+        std::thread::scope(|scope| {
+            for text in &texts {
+                scope.spawn(|| {
+                    for _ in 0..50 {
+                        replace_file(&path, text).unwrap();
+                        let read = fs::read_to_string(&path).unwrap();
+                        assert!(texts.contains(&read), "half of a file, or two mixed");
+                    }
+                });
+            }
+        });
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
 
     #[cfg(unix)]

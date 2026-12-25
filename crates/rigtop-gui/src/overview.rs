@@ -1417,7 +1417,11 @@ fn storage_section(ui: &mut Ui, snapshot: &Snapshot, disks: bool) {
             ui.label(colored(format!("{ok}/{} ok", snapshot.smart.len()), color));
         }
         for fs in &snapshot.raid.btrfs {
-            let errors: u64 = fs.device_stats.iter().map(|d| d.total_errors()).fold(0, u64::saturating_add);
+            let errors: u64 = fs
+                .device_stats
+                .iter()
+                .map(|d| d.total_errors())
+                .fold(0, u64::saturating_add);
             let profile = fs
                 .allocations
                 .iter()
@@ -1440,7 +1444,10 @@ fn storage_section(ui: &mut Ui, snapshot: &Snapshot, disks: bool) {
         }
         for pool in &snapshot.raid.zfs {
             ui.label(dim(format!("zfs {}", pool.name)));
-            let errors: u64 = pool.troubled_devices().map(|d| d.errors()).fold(0, u64::saturating_add);
+            let errors: u64 = pool
+                .troubled_devices()
+                .map(|d| d.errors())
+                .fold(0, u64::saturating_add);
             let data_errors = pool.data_errors.unwrap_or(0);
             if data_errors > 0 {
                 ui.label(colored(format!("{data_errors} data errors"), BAD));

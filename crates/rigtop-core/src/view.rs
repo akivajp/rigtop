@@ -576,8 +576,7 @@ impl AlertLog {
                 .filter_map(|e| serde_json::to_string(e).ok())
                 .map(|line| line + "\n")
                 .collect();
-            let tmp = path.with_extension("jsonl.tmp");
-            let _ = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, &path));
+            let _ = crate::config::replace_file(&path, &text);
         }
         log.file = Some(path);
         log
@@ -1362,7 +1361,11 @@ pub fn alerts_with(snapshot: &Snapshot, limits: &AlertsConfig) -> Vec<Alert> {
                 format!("btrfs {name}: {missing} device(s) missing"),
             );
         }
-        let errors: u64 = fs.device_stats.iter().map(|d| d.total_errors()).fold(0, u64::saturating_add);
+        let errors: u64 = fs
+            .device_stats
+            .iter()
+            .map(|d| d.total_errors())
+            .fold(0, u64::saturating_add);
         if errors > 0 {
             // Which drives: the one to replace.
             let devices: Vec<String> = fs

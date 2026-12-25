@@ -203,10 +203,7 @@ impl Snoozes {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        let tmp = path.with_extension("json.tmp");
-        if fs::write(&tmp, text).is_ok() {
-            let _ = fs::rename(&tmp, path);
-        }
+        let _ = crate::config::replace_file(path, &text);
         self.seen = self.stamp();
     }
 }
