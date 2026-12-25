@@ -45,6 +45,8 @@ include breaking changes).
 - Every setting went back to its default for a moment when an editor saved the
   configuration by emptying the file first. Edits are read once the file has
   stopped changing.
+- `zpool`, which hangs while a pool is suspended, no longer stops every other
+  reading of that host.
 
 ## [0.39.0] - 2026-12-23
 

@@ -9,12 +9,18 @@
 
 use std::collections::HashMap;
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::snapshot::{ZfsDevice, ZfsPool};
 
 /// How often `zpool` is run again.
 const ZPOOL_REFRESH: Duration = Duration::from_secs(30);
+
+/// How long a sample waits for `zpool`. It never returns while a pool is
+/// suspended, which must not stop everything else.
+const ZPOOL_WAIT: Duration = Duration::from_secs(2);
 
 /// What `zpool status` tells about one pool.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -33,9 +39,26 @@ struct Found {
 }
 
 /// Pool details, cached between refreshes.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ZpoolReader {
     last: Option<(Instant, Found)>,
+    /// A run that took longer than [`ZPOOL_WAIT`]; no other starts until it
+    /// ends.
+    pending: Option<Receiver<Found>>,
+    /// Runs `zpool` (replaced in tests).
+    find: fn() -> Found,
+    wait: Duration,
+}
+
+impl Default for ZpoolReader {
+    fn default() -> Self {
+        Self {
+            last: None,
+            pending: None,
+            find,
+            wait: ZPOOL_WAIT,
+        }
+    }
 }
 
 impl ZpoolReader {
@@ -53,14 +76,8 @@ impl ZpoolReader {
             .last
             .as_ref()
             .is_some_and(|(at, _)| now.saturating_duration_since(*at) < ZPOOL_REFRESH);
-        if !fresh {
-            let status = zpool(&["status", "-p"])
-                .map(|t| parse_status(&t))
-                .unwrap_or_default();
-            let sizes = zpool(&["list", "-p", "-H", "-o", "name,size,alloc"])
-                .map(|t| parse_list(&t))
-                .unwrap_or_default();
-            self.last = Some((now, Found { status, sizes }));
+        if !fresh && let Some(found) = self.refresh() {
+            self.last = Some((now, found));
         }
         let Some((_, found)) = &self.last else {
             return;
@@ -77,6 +94,41 @@ impl ZpoolReader {
             }
         }
     }
+
+    /// Runs `zpool` on a thread and waits a little for it; `None` while it
+    /// is still running (the details known before stay in use).
+    fn refresh(&mut self) -> Option<Found> {
+        let result = match &self.pending {
+            Some(running) => match running.try_recv() {
+                Ok(found) => Ok(found),
+                Err(TryRecvError::Empty) => Err(RecvTimeoutError::Timeout),
+                Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
+            },
+            None => {
+                let (tx, rx) = mpsc::channel();
+                let find = self.find;
+                thread::spawn(move || {
+                    let _ = tx.send(find());
+                });
+                self.pending.insert(rx).recv_timeout(self.wait)
+            }
+        };
+        if !matches!(result, Err(RecvTimeoutError::Timeout)) {
+            self.pending = None;
+        }
+        result.ok()
+    }
+}
+
+/// Asks `zpool` about every pool.
+fn find() -> Found {
+    let status = zpool(&["status", "-p"])
+        .map(|t| parse_status(&t))
+        .unwrap_or_default();
+    let sizes = zpool(&["list", "-p", "-H", "-o", "name,size,alloc"])
+        .map(|t| parse_list(&t))
+        .unwrap_or_default();
+    Found { status, sizes }
 }
 
 /// Runs `zpool` with `args` in the C locale; its output, if it succeeded.
@@ -216,6 +268,49 @@ mod tests {
 
     fn one(text: &str, pool: &str) -> PoolStatus {
         parse_status(text).remove(pool).expect("pool parsed")
+    }
+
+    #[test]
+    fn a_hanging_zpool_does_not_hold_up_the_samples() {
+        fn sizes(size: u64) -> Found {
+            Found {
+                sizes: HashMap::from([("tank".to_owned(), (size, 1))]),
+                ..Default::default()
+            }
+        }
+        let pool = || {
+            [ZfsPool {
+                name: "tank".to_owned(),
+                ..Default::default()
+            }]
+        };
+        let start = Instant::now();
+        let mut reader = ZpoolReader {
+            find: || sizes(10),
+            ..Default::default()
+        };
+        let mut pools = pool();
+        reader.annotate(&mut pools, start);
+        assert_eq!(pools[0].size_bytes, Some(10), "in the first sample");
+
+        // The pool is suspended: zpool hangs, the last details stay.
+        reader.find = || {
+            thread::sleep(Duration::from_millis(500));
+            sizes(20)
+        };
+        reader.wait = Duration::from_millis(10);
+        for secs in [30, 31, 32] {
+            let mut pools = pool();
+            reader.annotate(&mut pools, start + Duration::from_secs(secs));
+            assert_eq!(pools[0].size_bytes, Some(10));
+        }
+        assert!(start.elapsed() < Duration::from_millis(400), "held up");
+
+        // It answers after all.
+        thread::sleep(Duration::from_millis(600));
+        let mut pools = pool();
+        reader.annotate(&mut pools, start + Duration::from_secs(33));
+        assert_eq!(pools[0].size_bytes, Some(20));
     }
 
     #[test]
