@@ -953,7 +953,7 @@ pub fn cpu_clock_text(cpu: &CpuStats) -> Option<String> {
         .filter(|&m| m > 0)
         .collect();
     let max = *cores.iter().max()?;
-    let average = cores.iter().sum::<u64>() as f64 / cores.len() as f64;
+    let average = cores.iter().map(|&m| m as f64).sum::<f64>() / cores.len() as f64;
     Some(format!(
         "{:.1}/{:.1}GHz",
         average / 1000.0,
@@ -1362,7 +1362,7 @@ pub fn alerts_with(snapshot: &Snapshot, limits: &AlertsConfig) -> Vec<Alert> {
                 format!("btrfs {name}: {missing} device(s) missing"),
             );
         }
-        let errors: u64 = fs.device_stats.iter().map(|d| d.total_errors()).sum();
+        let errors: u64 = fs.device_stats.iter().map(|d| d.total_errors()).fold(0, u64::saturating_add);
         if errors > 0 {
             // Which drives: the one to replace.
             let devices: Vec<String> = fs
@@ -2070,7 +2070,7 @@ pub fn default_interface(snapshot: &Snapshot) -> Option<String> {
         .networks
         .iter()
         .filter(|n| !is_virtual_interface(&n.name))
-        .max_by_key(|n| n.rx_total_bytes + n.tx_total_bytes)
+        .max_by_key(|n| n.rx_total_bytes.saturating_add(n.tx_total_bytes))
         .or_else(|| snapshot.networks.first())
         .map(|n| n.name.clone())
 }

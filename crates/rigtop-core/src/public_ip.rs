@@ -21,6 +21,10 @@ pub struct PublicIpLookup {
 /// Shortest time between lookups, whatever the configuration says.
 const MIN_INTERVAL: Duration = Duration::from_secs(60);
 
+/// Longest: [`Instant`] cannot count much further, and the interval may
+/// come from another machine (see [`crate::agent`]).
+const MAX_INTERVAL: Duration = Duration::from_secs(365 * 86_400);
+
 /// Looks the public address up now and then.
 pub struct PublicIpChecker {
     lookup: PublicIpLookup,
@@ -57,7 +61,7 @@ impl PublicIpChecker {
             }
         }
         if self.running.is_none() && Instant::now() >= self.next {
-            self.next = Instant::now() + self.lookup.interval.max(MIN_INTERVAL);
+            self.next = Instant::now() + self.lookup.interval.clamp(MIN_INTERVAL, MAX_INTERVAL);
             let (tx, rx) = mpsc::channel();
             let url = self.lookup.url.clone();
             let started = thread::Builder::new()
@@ -97,6 +101,16 @@ fn parse_address(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_endless_interval_looks_up_once() {
+        let mut checker = PublicIpChecker::new(PublicIpLookup {
+            url: "file:///dev/null".to_owned(),
+            interval: Duration::from_secs(u64::MAX),
+        });
+        checker.poll();
+        assert!(checker.next > Instant::now() + Duration::from_secs(86_400));
+    }
 
     #[test]
     fn reads_plain_addresses_only() {

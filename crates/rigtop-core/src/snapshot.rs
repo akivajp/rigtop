@@ -787,7 +787,9 @@ pub struct ZfsDevice {
 impl ZfsDevice {
     /// All its errors.
     pub fn errors(&self) -> u64 {
-        self.read_errors + self.write_errors + self.checksum_errors
+        self.read_errors
+            .saturating_add(self.write_errors)
+            .saturating_add(self.checksum_errors)
     }
 
     /// Whether its state needs attention (spares waiting are fine).
@@ -947,13 +949,18 @@ impl BtrfsDeviceStats {
         }
     }
 
-    /// Sum of all error counters.
+    /// Sum of all error counters (never wrapping round to "no errors",
+    /// whatever a remote host sends).
     pub fn total_errors(&self) -> u64 {
-        self.write_errs
-            + self.read_errs
-            + self.flush_errs
-            + self.corruption_errs
-            + self.generation_errs
+        [
+            self.write_errs,
+            self.read_errs,
+            self.flush_errs,
+            self.corruption_errs,
+            self.generation_errs,
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add)
     }
 }
 
@@ -1121,6 +1128,22 @@ mod tests {
             cpu_percent: cpu,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn error_counts_do_not_wrap_round_to_none() {
+        let stats = BtrfsDeviceStats {
+            write_errs: u64::MAX,
+            read_errs: 1,
+            ..Default::default()
+        };
+        assert_eq!(stats.total_errors(), u64::MAX);
+        let device = ZfsDevice {
+            read_errors: u64::MAX,
+            checksum_errors: 1,
+            ..Default::default()
+        };
+        assert_eq!(device.errors(), u64::MAX);
     }
 
     #[test]

@@ -35,6 +35,9 @@ include breaking changes).
 - The process details no longer crash on an impossible run time sent by a
   remote host, and a widget with a huge `interval_secs` (to run it only once)
   shows its output.
+- Absurd numbers from a remote host no longer make error counts of btrfs and
+  ZFS devices wrap round to "no errors", nor stop the agent (an endless time
+  between lookups of the public address).
 
 ## [0.39.0] - 2026-12-23
 

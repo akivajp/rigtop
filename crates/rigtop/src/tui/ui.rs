@@ -1769,7 +1769,7 @@ fn btrfs_health_groups(fs: &BtrfsFilesystem, now_secs: u64) -> Vec<Group> {
     if missing > 0 {
         first.push(colored(format!("{missing} device(s) MISSING "), BAD));
     }
-    let errors: u64 = fs.device_stats.iter().map(|d| d.total_errors()).sum();
+    let errors: u64 = fs.device_stats.iter().map(|d| d.total_errors()).fold(0, u64::saturating_add);
     if errors > 0 {
         let detail: Vec<String> = fs
             .device_stats

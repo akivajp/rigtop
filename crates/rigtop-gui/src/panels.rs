@@ -1168,7 +1168,7 @@ fn btrfs_rows(ui: &mut Ui, fs: &BtrfsFilesystem, now: u64) {
         if missing > 0 {
             ui.label(colored(format!("{missing} device(s) MISSING"), BAD).strong());
         }
-        let errors: u64 = fs.device_stats.iter().map(|d| d.total_errors()).sum();
+        let errors: u64 = fs.device_stats.iter().map(|d| d.total_errors()).fold(0, u64::saturating_add);
         if errors > 0 {
             let detail: Vec<String> = fs
                 .device_stats

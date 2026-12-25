@@ -1061,7 +1061,7 @@ fn storage_lines(snapshot: &Snapshot, width: usize) -> Vec<Line<'static>> {
     }
     for pool in &snapshot.raid.zfs {
         health.push(dim(format!("zfs {} ", pool.name)));
-        let errors: u64 = pool.troubled_devices().map(|d| d.errors()).sum();
+        let errors: u64 = pool.troubled_devices().map(|d| d.errors()).fold(0, u64::saturating_add);
         let data_errors = pool.data_errors.unwrap_or(0);
         if data_errors > 0 {
             health.push(colored(format!("{data_errors} data errors"), BAD));
