@@ -267,16 +267,29 @@ impl SortKey {
             SortKey::Pid | SortKey::Name | SortKey::User | SortKey::Container
         )
     }
+
+    /// Whether the table of programs ([`process_groups`]) has this column.
+    pub fn applies_to_groups(self) -> bool {
+        !matches!(self, SortKey::Pid | SortKey::User | SortKey::Container)
+    }
 }
 
-/// One row of the process table: the process plus its GPU usage.
+/// How [`process_groups`] sorts when the process table is sorted by `key`:
+/// the same, or by CPU where programs have no such column.
+pub fn group_sort(key: SortKey, descending: bool) -> (SortKey, bool) {
+    if key.applies_to_groups() {
+        (key, descending)
+    } else {
+        (SortKey::Cpu, true)
+    }
+}
+
+/// One row of the process table: the process and what it uses.
 #[derive(Debug, Clone)]
 pub struct ProcessRow<'a> {
     pub info: &'a ProcessInfo,
-    /// Highest per-GPU SM utilization of the process.
-    pub gpu_percent: Option<f32>,
-    /// VRAM used by the process across all GPUs.
-    pub vram_bytes: Option<u64>,
+    /// What the row shows as used, including GPUs.
+    pub usage: Usage,
     /// In the tree view, the lines leading to the process ("│ ├ "), to be
     /// put before its name; empty otherwise.
     pub tree_prefix: String,
@@ -1810,6 +1823,103 @@ pub fn gpu_usage_by_pid(snapshot: &Snapshot) -> HashMap<u32, (Option<f32>, Optio
     gpu_usage
 }
 
+/// What one process, or several together, use.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Usage {
+    /// How many processes this adds up.
+    pub processes: usize,
+    /// Where known for any of them.
+    pub threads: Option<u32>,
+    pub cpu_percent: f32,
+    /// Resident memory. A sum counts memory the processes share once for
+    /// each of them, so it is more than they really take.
+    pub memory_bytes: u64,
+    pub read_bytes_per_sec: f64,
+    pub write_bytes_per_sec: f64,
+    /// The highest per-GPU SM utilization of each process, summed, where
+    /// any uses a GPU.
+    pub gpu_percent: Option<f32>,
+    /// VRAM across all GPUs.
+    pub vram_bytes: Option<u64>,
+}
+
+impl Usage {
+    /// What `process` uses, with its entry of [`gpu_usage_by_pid`].
+    fn of(process: &ProcessInfo, gpu: Option<&(Option<f32>, Option<u64>)>) -> Self {
+        let (gpu_percent, vram_bytes) = gpu.copied().unwrap_or_default();
+        Self {
+            processes: 1,
+            threads: process.threads,
+            cpu_percent: process.cpu_percent,
+            memory_bytes: process.memory_bytes,
+            read_bytes_per_sec: process.read_bytes_per_sec,
+            write_bytes_per_sec: process.write_bytes_per_sec,
+            gpu_percent,
+            vram_bytes,
+        }
+    }
+
+    /// Adds what `other` uses. Saturating: the numbers may come from
+    /// another host.
+    fn add(&mut self, other: &Usage) {
+        fn sum<T>(a: Option<T>, b: Option<T>, add: fn(T, T) -> T) -> Option<T> {
+            match (a, b) {
+                (Some(a), Some(b)) => Some(add(a, b)),
+                (a, b) => a.or(b),
+            }
+        }
+        self.processes += other.processes;
+        self.threads = sum(self.threads, other.threads, u32::saturating_add);
+        self.cpu_percent += other.cpu_percent;
+        self.memory_bytes = self.memory_bytes.saturating_add(other.memory_bytes);
+        self.read_bytes_per_sec += other.read_bytes_per_sec;
+        self.write_bytes_per_sec += other.write_bytes_per_sec;
+        self.gpu_percent = sum(self.gpu_percent, other.gpu_percent, |a, b| a + b);
+        self.vram_bytes = sum(self.vram_bytes, other.vram_bytes, u64::saturating_add);
+    }
+
+    /// Disk reads plus writes (bytes/s), the Disk column.
+    pub fn disk_rate(&self) -> f64 {
+        self.read_bytes_per_sec + self.write_bytes_per_sec
+    }
+
+    /// Order by the column `key`; `None` for columns that are not usage.
+    fn compare(&self, other: &Usage, key: SortKey) -> Option<std::cmp::Ordering> {
+        Some(match key {
+            SortKey::Threads => self.threads.cmp(&other.threads),
+            SortKey::Memory => self.memory_bytes.cmp(&other.memory_bytes),
+            SortKey::Cpu => self.cpu_percent.total_cmp(&other.cpu_percent),
+            SortKey::Disk => self.disk_rate().total_cmp(&other.disk_rate()),
+            SortKey::Gpu => self
+                .gpu_percent
+                .unwrap_or(-1.0)
+                .total_cmp(&other.gpu_percent.unwrap_or(-1.0)),
+            SortKey::Vram => self.vram_bytes.cmp(&other.vram_bytes),
+            SortKey::Pid | SortKey::Name | SortKey::User | SortKey::Container => return None,
+        })
+    }
+}
+
+/// Adds up what `processes` use under the name `name_of` gives each;
+/// processes without one are left out.
+fn usage_by_name<'a>(
+    snapshot: &Snapshot,
+    processes: impl Iterator<Item = &'a ProcessInfo>,
+    name_of: impl Fn(&'a ProcessInfo) -> Option<&'a str>,
+) -> HashMap<&'a str, Usage> {
+    let gpu_usage = gpu_usage_by_pid(snapshot);
+    let mut by_name: HashMap<&str, Usage> = HashMap::new();
+    for process in processes {
+        if let Some(name) = name_of(process) {
+            by_name
+                .entry(name)
+                .or_default()
+                .add(&Usage::of(process, gpu_usage.get(&process.pid)));
+        }
+    }
+    by_name
+}
+
 /// What the processes of one container use together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContainerUsage {
@@ -1825,33 +1935,20 @@ pub struct ContainerUsage {
 /// The containers of `snapshot`'s processes with what they use, the
 /// busiest (CPU, then memory) first. Empty when no process runs in one.
 pub fn container_usage(snapshot: &Snapshot) -> Vec<ContainerUsage> {
-    let gpu_usage = gpu_usage_by_pid(snapshot);
-    let mut by_name: HashMap<&str, ContainerUsage> = HashMap::new();
-    for process in &snapshot.processes {
-        let Some(name) = process.container.as_deref() else {
-            continue;
-        };
-        let usage = by_name.entry(name).or_insert_with(|| ContainerUsage {
+    let by_name = usage_by_name(snapshot, snapshot.processes.iter(), |p| {
+        p.container.as_deref()
+    });
+    let mut list: Vec<ContainerUsage> = by_name
+        .into_iter()
+        .map(|(name, usage)| ContainerUsage {
             name: name.to_owned(),
-            processes: 0,
-            cpu_percent: 0.0,
-            memory_bytes: 0,
-            gpu_percent: None,
-            vram_bytes: None,
-        });
-        usage.processes += 1;
-        usage.cpu_percent += process.cpu_percent;
-        usage.memory_bytes += process.memory_bytes;
-        if let Some((gpu, vram)) = gpu_usage.get(&process.pid) {
-            if let Some(gpu) = gpu {
-                usage.gpu_percent = Some(usage.gpu_percent.unwrap_or(0.0) + gpu);
-            }
-            if let Some(vram) = vram {
-                usage.vram_bytes = Some(usage.vram_bytes.unwrap_or(0) + vram);
-            }
-        }
-    }
-    let mut list: Vec<ContainerUsage> = by_name.into_values().collect();
+            processes: usage.processes,
+            cpu_percent: usage.cpu_percent,
+            memory_bytes: usage.memory_bytes,
+            gpu_percent: usage.gpu_percent,
+            vram_bytes: usage.vram_bytes,
+        })
+        .collect();
     list.sort_by(|a, b| {
         b.cpu_percent
             .total_cmp(&a.cpu_percent)
@@ -1859,6 +1956,50 @@ pub fn container_usage(snapshot: &Snapshot) -> Vec<ContainerUsage> {
             .then(a.name.cmp(&b.name))
     });
     list
+}
+
+/// The processes of one name and what they use together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessGroup {
+    pub name: String,
+    pub usage: Usage,
+}
+
+/// The processes `query` shows, added up by name and sorted like the
+/// process table (see [`group_sort`]).
+pub fn process_groups(snapshot: &Snapshot, query: &ProcessQuery<'_>) -> Vec<ProcessGroup> {
+    let filter = query.filter.to_lowercase();
+    let shown = query
+        .candidates(snapshot)
+        .filter(|p| filter_matches(p, &filter));
+    let mut groups: Vec<ProcessGroup> = usage_by_name(snapshot, shown, |p| Some(p.name.as_str()))
+        .into_iter()
+        .map(|(name, usage)| ProcessGroup {
+            name: name.to_owned(),
+            usage,
+        })
+        .collect();
+    let (key, descending) = group_sort(query.sort_key, query.descending);
+    groups.sort_by_cached_key(|g| (g.name.to_lowercase(), g.name.clone()));
+    if key == SortKey::Name {
+        if descending {
+            groups.reverse();
+        }
+    } else {
+        // Stable: programs using the same stay in the order of their names.
+        groups.sort_by(|a, b| {
+            let ordering = a
+                .usage
+                .compare(&b.usage, key)
+                .unwrap_or(std::cmp::Ordering::Equal);
+            if descending {
+                ordering.reverse()
+            } else {
+                ordering
+            }
+        });
+    }
+    groups
 }
 
 /// How the process table is filtered and sorted.
@@ -1875,6 +2016,33 @@ pub struct ProcessQuery<'q> {
     /// Children under their parents, siblings sorted by `sort_key`. A
     /// filter keeps the ancestors of what it matches.
     pub tree: bool,
+    /// Only processes of exactly this name (one of [`process_groups`]).
+    pub name: Option<&'q str>,
+}
+
+impl ProcessQuery<'_> {
+    /// The processes to choose from, before the filter.
+    fn candidates<'a>(&self, snapshot: &'a Snapshot) -> impl Iterator<Item = &'a ProcessInfo> {
+        let (kernel_threads, name) = (self.show_kernel_threads, self.name);
+        snapshot
+            .processes
+            .iter()
+            .filter(move |p| kernel_threads || !p.kernel_thread)
+            .filter(move |p| name.is_none_or(|name| p.name == name))
+    }
+}
+
+/// Whether `process` is one `filter` (in lower case) finds.
+fn filter_matches(process: &ProcessInfo, filter: &str) -> bool {
+    filter.is_empty()
+        || process.name.to_lowercase().contains(filter)
+        || process.command.to_lowercase().contains(filter)
+        || process.user.to_lowercase().contains(filter)
+        || process
+            .container
+            .as_ref()
+            .is_some_and(|c| c.to_lowercase().contains(filter))
+        || process.pid.to_string() == filter
 }
 
 /// Processes of `snapshot` after filtering and sorting, joined with GPU usage.
@@ -1882,20 +2050,8 @@ pub fn process_rows<'a>(snapshot: &'a Snapshot, query: &ProcessQuery<'_>) -> Vec
     let gpu_usage = gpu_usage_by_pid(snapshot);
 
     let filter = query.filter.to_lowercase();
-    let matches = |p: &ProcessInfo| {
-        filter.is_empty()
-            || p.name.to_lowercase().contains(&filter)
-            || p.command.to_lowercase().contains(&filter)
-            || p.user.to_lowercase().contains(&filter)
-            || p.container
-                .as_ref()
-                .is_some_and(|c| c.to_lowercase().contains(&filter))
-            || p.pid.to_string() == filter
-    };
-    let candidates = snapshot
-        .processes
-        .iter()
-        .filter(|p| query.show_kernel_threads || !p.kernel_thread);
+    let matches = |p: &ProcessInfo| filter_matches(p, &filter);
+    let candidates = query.candidates(snapshot);
     let shown: Vec<&ProcessInfo> = if query.tree && !filter.is_empty() {
         with_ancestors(candidates.collect(), matches)
     } else {
@@ -1903,14 +2059,10 @@ pub fn process_rows<'a>(snapshot: &'a Snapshot, query: &ProcessQuery<'_>) -> Vec
     };
     let mut rows: Vec<ProcessRow<'a>> = shown
         .into_iter()
-        .map(|info| {
-            let (gpu_percent, vram_bytes) = gpu_usage.get(&info.pid).copied().unwrap_or_default();
-            ProcessRow {
-                info,
-                gpu_percent,
-                vram_bytes,
-                tree_prefix: String::new(),
-            }
+        .map(|info| ProcessRow {
+            info,
+            usage: Usage::of(info, gpu_usage.get(&info.pid)),
+            tree_prefix: String::new(),
         })
         .collect();
 
@@ -1919,7 +2071,6 @@ pub fn process_rows<'a>(snapshot: &'a Snapshot, query: &ProcessQuery<'_>) -> Vec
         let ordering = match key {
             SortKey::Pid => a.info.pid.cmp(&b.info.pid),
             SortKey::Name => a.info.name.to_lowercase().cmp(&b.info.name.to_lowercase()),
-            SortKey::Threads => a.info.threads.cmp(&b.info.threads),
             SortKey::User => a.info.user.cmp(&b.info.user),
             SortKey::Container => match (&a.info.container, &b.info.container) {
                 (Some(a), Some(b)) => a.cmp(b),
@@ -1927,14 +2078,10 @@ pub fn process_rows<'a>(snapshot: &'a Snapshot, query: &ProcessQuery<'_>) -> Vec
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => std::cmp::Ordering::Equal,
             },
-            SortKey::Memory => a.info.memory_bytes.cmp(&b.info.memory_bytes),
-            SortKey::Cpu => a.info.cpu_percent.total_cmp(&b.info.cpu_percent),
-            SortKey::Disk => disk_rate(a.info).total_cmp(&disk_rate(b.info)),
-            SortKey::Gpu => a
-                .gpu_percent
-                .unwrap_or(-1.0)
-                .total_cmp(&b.gpu_percent.unwrap_or(-1.0)),
-            SortKey::Vram => a.vram_bytes.cmp(&b.vram_bytes),
+            _ => a
+                .usage
+                .compare(&b.usage, key)
+                .unwrap_or(std::cmp::Ordering::Equal),
         }
         // Stable tie-breaker so rows do not jump between frames.
         .then(a.info.pid.cmp(&b.info.pid));
@@ -1970,10 +2117,9 @@ fn with_ancestors(
         .collect()
 }
 
-/// Reorders sorted `rows` depth-first under their parents, keeping the
-/// sorted order among siblings, and fills in [`ProcessRow::tree_prefix`].
-/// Processes whose parent is not among the rows are roots.
-fn into_tree(rows: Vec<ProcessRow<'_>>) -> Vec<ProcessRow<'_>> {
+/// The rows without a parent among `rows`, and those under each row (by
+/// position). Processes in a parent loop are under each other only.
+fn roots_and_children(rows: &[ProcessRow<'_>]) -> (Vec<usize>, Vec<Vec<usize>>) {
     let index: HashMap<u32, usize> = rows
         .iter()
         .enumerate()
@@ -1987,6 +2133,14 @@ fn into_tree(rows: Vec<ProcessRow<'_>>) -> Vec<ProcessRow<'_>> {
             _ => roots.push(i),
         }
     }
+    (roots, children)
+}
+
+/// Reorders sorted `rows` depth-first under their parents, keeping the
+/// sorted order among siblings, and fills in [`ProcessRow::tree_prefix`].
+/// Processes whose parent is not among the rows are roots.
+fn into_tree(rows: Vec<ProcessRow<'_>>) -> Vec<ProcessRow<'_>> {
+    let (roots, children) = roots_and_children(&rows);
     let mut order: Vec<(usize, String)> = Vec::with_capacity(rows.len());
     let mut visited = vec![false; rows.len()];
     // Processes in a parent loop have no root; they start trees of their own.
@@ -2029,7 +2183,11 @@ pub fn disk_rate(process: &ProcessInfo) -> f64 {
 /// The Disk column's text: the total rate, blank when idle (also where the
 /// counters cannot be read, e.g. other users' processes on Linux).
 pub fn disk_rate_text(process: &ProcessInfo) -> String {
-    let rate = disk_rate(process);
+    rate_text(disk_rate(process))
+}
+
+/// A throughput (bytes/s) for a table, blank when idle.
+pub fn rate_text(rate: f64) -> String {
     if rate > 0.0 {
         format::rate(rate)
     } else {
@@ -2278,6 +2436,7 @@ mod tests {
             filter: "",
             show_kernel_threads: false,
             tree: false,
+            name: None,
         }
     }
 
@@ -2439,8 +2598,8 @@ mod tests {
             vec![30]
         );
         let rows = process_rows(&snapshot, &query(SortKey::Pid));
-        assert_eq!(rows[1].vram_bytes, Some(1 << 30));
-        assert_eq!(rows[1].gpu_percent, Some(70.0));
+        assert_eq!(rows[1].usage.vram_bytes, Some(1 << 30));
+        assert_eq!(rows[1].usage.gpu_percent, Some(70.0));
     }
 
     #[test]
@@ -2508,6 +2667,112 @@ mod tests {
             tree("pyth"),
             vec!["init", "└ sshd", "  └ bash", "    └ python"]
         );
+    }
+
+    /// init ─┬─ shell ─┬─ make ─┬─ cc (90%)
+    ///       │         │        └─ cc (80%, on a GPU)
+    ///       │         └─ vi
+    ///       └─ cron (100%)
+    fn family() -> Snapshot {
+        let process = |pid, parent, name: &str, cpu, mib: u64| ProcessInfo {
+            parent_pid: parent,
+            memory_bytes: mib << 20,
+            threads: Some(2),
+            read_bytes_per_sec: 1000.0,
+            run_time_secs: 100,
+            ..process(pid, name, cpu, false)
+        };
+        Snapshot {
+            timestamp_ms: 1_000_000,
+            processes: vec![
+                process(1, None, "init", 0.0, 10),
+                process(10, Some(1), "shell", 1.0, 20),
+                process(11, Some(10), "make", 2.0, 30),
+                process(12, Some(11), "cc", 90.0, 400),
+                process(13, Some(11), "cc", 80.0, 500),
+                process(14, Some(10), "vi", 0.0, 40),
+                process(20, Some(1), "cron", 100.0, 5),
+            ],
+            gpus: vec![GpuStats {
+                processes: vec![GpuProcess {
+                    pid: 13,
+                    memory_bytes: Some(1 << 30),
+                    sm_percent: Some(70.0),
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn processes_add_up_by_name() {
+        let mut snapshot = family();
+        snapshot
+            .processes
+            .push(process(2, "kworker/0:1", 50.0, true));
+        let names = |q: &ProcessQuery| {
+            process_groups(&snapshot, q)
+                .iter()
+                .map(|g| format!("{} {}", g.name, g.usage.processes))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&query(SortKey::Cpu)),
+            ["cc 2", "cron 1", "make 1", "shell 1", "init 1", "vi 1"]
+        );
+        let cc = process_groups(&snapshot, &query(SortKey::Cpu))[0].usage;
+        assert_eq!(cc.cpu_percent, 170.0);
+        assert_eq!(cc.memory_bytes, 900 << 20);
+        assert_eq!(cc.gpu_percent, Some(70.0));
+        assert_eq!(cc.vram_bytes, Some(1 << 30));
+        assert_eq!(names(&query(SortKey::Name))[0], "cc 2");
+        assert_eq!(names(&query(SortKey::Name))[5], "vi 1");
+        // Programs have no pid, user or container: sorted by CPU instead.
+        assert_eq!(names(&query(SortKey::Pid)), names(&query(SortKey::Cpu)));
+        // Only what the filter and the kernel thread switch let through.
+        assert_eq!(
+            names(&ProcessQuery {
+                filter: "13",
+                ..query(SortKey::Cpu)
+            }),
+            ["cc 1"]
+        );
+        assert_eq!(
+            names(&ProcessQuery {
+                show_kernel_threads: true,
+                ..query(SortKey::Cpu)
+            })
+            .len(),
+            7
+        );
+        // The processes of one name: exactly that one.
+        let c = ProcessQuery {
+            name: Some("c"),
+            ..query(SortKey::Cpu)
+        };
+        assert!(process_rows(&snapshot, &c).is_empty());
+        let cc = ProcessQuery {
+            name: Some("cc"),
+            ..query(SortKey::Cpu)
+        };
+        assert_eq!(process_rows(&snapshot, &cc).len(), 2);
+    }
+
+    #[test]
+    fn absurd_sums_do_not_overflow() {
+        let huge = |pid| ProcessInfo {
+            memory_bytes: u64::MAX,
+            threads: Some(u32::MAX),
+            ..process(pid, "huge", 1.0, false)
+        };
+        let snapshot = Snapshot {
+            processes: vec![huge(1), huge(2)],
+            ..Default::default()
+        };
+        let groups = process_groups(&snapshot, &query(SortKey::Memory));
+        assert_eq!(groups[0].usage.memory_bytes, u64::MAX);
+        assert_eq!(groups[0].usage.threads, Some(u32::MAX));
     }
 
     #[test]

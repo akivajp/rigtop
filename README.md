@@ -153,6 +153,7 @@ From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options
 | `k` / `K` | send SIGTERM / SIGKILL to the selected process (asks first) |
 | `p` | pause the selected process (SIGSTOP, asks first), or resume it (SIGCONT) if paused; paused ones are marked `stopped` (Linux, macOS; remote hosts need rigtop 0.22 or later) |
 | `C` | show what each container uses (processes, CPU, memory, GPU) above the process table; `/` and its name lists its processes |
+| `G` | add up the processes of each program (those of the same name): how many, CPU, memory, disk, GPU and VRAM. `Enter` lists the processes of the selected one and `Esc` goes back; ending, pausing and priority work on those, not on a whole program. The filter and `t` decide which processes count |
 | `]` / `[` | lower / raise the selected process's priority by 5 nice steps (raising needs root; Linux, macOS; remote hosts need rigtop 0.22 or later) |
 | `n` | switch the network interface |
 | `i` | show or hide the interface's addresses (and the public one, with `[network] public_ip`), e.g. before a screenshot |
@@ -167,11 +168,13 @@ From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options
 
 With mouse support on, most terminals select text with Shift+drag.
 
+Totals of several processes count memory the processes share (libraries, for example) once for each of them, so they are more than the processes really take together. This goes for programs and containers, in the GUI as well.
+
 ### GUI
 
 ![rigtop-gui: the same panels in a native window, with smooth graphs and meters, resizable and rearrangeable, here with the process tree, a libvirt virtual machine in the container column, and the interface's addresses](docs/images/rigtop-gui.png)
 
-Drag panel borders to resize and panel titles to rearrange. Click a column header to sort, tick "tree" to show processes under their parents, "containers" for what each container uses (click one to list its processes), double-click a process (or right-click → "Details…") for its details, right-click a process to pause or resume it, change its priority, terminate or kill it (pausing and ending ask first) or for "Notify when it exits" (a desktop notification and an entry in the alert history; remote hosts need rigtop 0.19 or later), and pick the network interface from the list.
+Drag panel borders to resize and panel titles to rearrange. Click a column header to sort, tick "tree" to show processes under their parents, "by program" to add up the processes of the same name (click one to list its processes), "containers" for what each container uses (click one to list its processes), double-click a process (or right-click → "Details…") for its details, right-click a process to pause or resume it, change its priority, terminate or kill it (pausing and ending ask first) or for "Notify when it exits" (a desktop notification and an entry in the alert history; remote hosts need rigtop 0.19 or later), and pick the network interface from the list.
 
 Zoom with Ctrl + mouse wheel, Ctrl + `+` / `-` / `0`, or the `A-` / `A+` buttons in the CPU panel title. The zoom level, the panel layout and the process list's sort, tree and checkboxes are restored on the next start (the process list's for every host); "panels…" shows or hides each panel (the others take the room), and "reset layout" brings back the default arrangement with every panel. The "graph" button next to them sets the time the graphs cover (fit to the width, or the last 1, 5, 15 minutes, 1, 6 or 24 hours), also restored on the next start. "alerts…" lists every host's alerts now, each with buttons to snooze it (1 hour, 1 day, until it clears), and their history as they appeared and cleared, kept between runs (in `~/.local/state/rigtop/`); it shows the number of new ones, in their color, until you look. A snoozed alert leaves the status dots, the cards and the notifications, also those of the TUI and `rigtop --watch` (they share the list), and is announced again if it is still there when the snooze ends. "sensors…" under the CPU cores (or a click on a sensor's name) opens a window listing every temperature and fan, to name or hide them; it saves `[sensors]` in the [configuration](#configuration) file.
 
@@ -437,11 +440,13 @@ hidden_panels = []   # e.g. ["gpu", "network"]
 show_widgets = true  # the widget column (`w`)
 # The process table as the keys leave it, kept by rigtop: the sort column
 # ("pid", "name", "threads", "user", "container", "memory", "cpu", "disk",
-# "gpu", "vram"), the tree (`e`), kernel threads (`t`), containers (`C`).
+# "gpu", "vram"), the tree (`e`), kernel threads (`t`), containers (`C`),
+# processes added up by name (`G`).
 sort = "cpu"
 tree = false
 kernel_threads = false
 containers = false
+groups = false
 
 [network]
 # The network panel shows the interface's addresses (IPv4, then the first

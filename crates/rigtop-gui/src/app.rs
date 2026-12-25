@@ -17,8 +17,8 @@ use rigtop_core::remote::RemoteSource;
 use rigtop_core::snooze::Snoozes;
 use rigtop_core::update::ReleaseChecker;
 use rigtop_core::view::{
-    AlertLog, ExitWatch, GraphSpan, MetricHistory, ProcessQuery, ProcessRow, Severity, SortKey,
-    process_rows,
+    AlertLog, ExitWatch, GraphSpan, MetricHistory, ProcessGroup, ProcessQuery, ProcessRow,
+    Severity, SortKey, group_sort, process_groups, process_rows,
 };
 use rigtop_core::worker::{Command, Event, Worker};
 use rigtop_core::{Config, DataSource, LocalSource, ProcessSignal, Snapshot};
@@ -170,6 +170,10 @@ pub struct GuiState {
     pub tree: bool,
     /// The per-container summary above the process table.
     pub show_containers: bool,
+    /// Processes added up by name, over the tree.
+    pub groups: bool,
+    /// The program whose processes are listed instead (a click on it).
+    pub open_group: Option<String>,
     /// Selected process, tracked by pid so it survives re-sorting.
     pub selected_pid: Option<u32>,
     pub confirm: Option<ConfirmSignal>,
@@ -234,6 +238,7 @@ impl GuiState {
             tree: self.tree,
             kernel_threads: self.show_kernel_threads,
             containers: self.show_containers,
+            groups: self.groups,
         }
     }
 
@@ -244,6 +249,10 @@ impl GuiState {
         self.tree = view.tree;
         self.show_kernel_threads = view.kernel_threads;
         self.show_containers = view.containers;
+        if self.groups != view.groups {
+            self.groups = view.groups;
+            self.open_group = None;
+        }
     }
 
     /// The alerts of `snapshot` under this host's thresholds, without the
@@ -266,6 +275,8 @@ impl GuiState {
             show_kernel_threads: false,
             tree: false,
             show_containers: false,
+            groups: false,
+            open_group: None,
             selected_pid: None,
             confirm: None,
             details_pid: None,
@@ -335,25 +346,52 @@ impl GuiState {
         ))
     }
 
+    /// What the process table shows of a snapshot.
+    fn process_query(&self) -> ProcessQuery<'_> {
+        ProcessQuery {
+            sort_key: self.sort_key,
+            descending: self.sort_descending,
+            filter: &self.filter,
+            show_kernel_threads: self.show_kernel_threads,
+            tree: self.tree && !self.groups,
+            name: self.open_group.as_deref().filter(|_| self.groups),
+        }
+    }
+
     /// Processes after filtering and sorting.
     pub fn process_rows(&self) -> Vec<ProcessRow<'_>> {
-        let Some(snapshot) = &self.snapshot else {
-            return Vec::new();
-        };
-        process_rows(
-            snapshot,
-            &ProcessQuery {
-                sort_key: self.sort_key,
-                descending: self.sort_descending,
-                filter: &self.filter,
-                show_kernel_threads: self.show_kernel_threads,
-                tree: self.tree,
-            },
-        )
+        match &self.snapshot {
+            Some(snapshot) => process_rows(snapshot, &self.process_query()),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether the table lists programs ([`GuiState::process_groups`])
+    /// rather than processes.
+    pub fn shows_groups(&self) -> bool {
+        self.groups && self.open_group.is_none()
+    }
+
+    /// Processes after filtering, added up by name and sorted.
+    pub fn process_groups(&self) -> Vec<ProcessGroup> {
+        match &self.snapshot {
+            Some(snapshot) => process_groups(snapshot, &self.process_query()),
+            None => Vec::new(),
+        }
+    }
+
+    /// The column the table is sorted by, and whether the largest is first.
+    pub fn shown_sort(&self) -> (SortKey, bool) {
+        if self.shows_groups() {
+            group_sort(self.sort_key, self.sort_descending)
+        } else {
+            (self.sort_key, self.sort_descending)
+        }
     }
 
     /// Sorts by `key`, or reverses the order if it already is the sort key.
     pub fn toggle_sort(&mut self, key: SortKey) {
+        (self.sort_key, self.sort_descending) = self.shown_sort();
         if self.sort_key == key {
             self.sort_descending = !self.sort_descending;
         } else {
@@ -2414,6 +2452,68 @@ mod tests {
             .click();
         harness.run();
         assert_eq!(harness.state().primary().filter, "app-db-1");
+    }
+
+    /// A snapshot with a program of two processes under a shell.
+    fn family_snapshot() -> Snapshot {
+        let mut snapshot = sample_snapshot();
+        let process = |pid, parent, name: &str, cpu| ProcessInfo {
+            pid,
+            parent_pid: Some(parent),
+            name: name.to_owned(),
+            cpu_percent: cpu,
+            memory_bytes: 3 << 30,
+            ..Default::default()
+        };
+        snapshot.processes.extend([
+            process(500, 1, "shell", 1.0),
+            process(501, 500, "worker", 61.0),
+            process(502, 500, "worker", 62.0),
+        ]);
+        snapshot.process_count = 5;
+        snapshot
+    }
+
+    fn click_checkbox(harness: &mut Harness<'_, RigtopApp>, label: &str) {
+        harness
+            .get_by(|node| {
+                node.role() == egui::accesskit::Role::CheckBox
+                    && node.label().as_deref() == Some(label)
+            })
+            .click();
+        harness.run();
+        harness.run();
+    }
+
+    #[test]
+    fn programs_add_up_and_open_their_processes() {
+        let mut harness = harness_with(family_snapshot());
+        harness.run();
+        click_checkbox(&mut harness, "by program");
+        assert!(harness.state().process_view.groups, "kept for the next run");
+        assert!(harness.query_by_label("4 programs, 5 of 5").is_some());
+        assert!(harness.query_by_label("6.0G").is_some(), "summed memory");
+        assert!(harness.query_by_label("123.0").is_some(), "summed CPU");
+
+        // Nothing acts on all of a program's processes.
+        harness.get_by_label("worker").click_secondary();
+        harness.run();
+        assert!(harness.query_by_label("Kill (SIGKILL)").is_none());
+        harness.get_by_label("worker").click();
+        harness.run();
+        harness.run();
+        // Two rows, and the name over the table.
+        assert_eq!(harness.query_all_by_label("worker").count(), 3);
+        assert!(harness.query_by_label("shell").is_none());
+        harness.get_by_label("‹ all programs").click();
+        harness.run();
+        harness.run();
+        assert!(harness.state().primary().shows_groups());
+
+        // The tree replaces the programs.
+        click_checkbox(&mut harness, "tree");
+        let state = harness.state().primary();
+        assert!(state.tree && !state.groups);
     }
 
     #[test]

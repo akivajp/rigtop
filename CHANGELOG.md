@@ -7,6 +7,12 @@ include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- Processes added up by program, i.e. by name (`G` in the TUI, "by program" in
+  the GUI): how many, CPU, memory, disk, GPU and VRAM. `Enter` or a click lists
+  the processes of one. Kept as `[tui] groups`.
+
 ### Fixed
 
 - Long intervals (`[sampling] interval` and `[watch] interval`): from 20 s on,

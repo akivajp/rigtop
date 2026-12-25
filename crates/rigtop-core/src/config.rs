@@ -324,6 +324,8 @@ pub struct ProcessView {
     pub kernel_threads: bool,
     /// The per-container summary above the table.
     pub containers: bool,
+    /// Processes added up by name.
+    pub groups: bool,
 }
 
 impl Default for ProcessView {
@@ -334,6 +336,7 @@ impl Default for ProcessView {
             tree: false,
             kernel_threads: false,
             containers: false,
+            groups: false,
         }
     }
 }
@@ -358,6 +361,8 @@ pub struct TuiConfig {
     pub kernel_threads: bool,
     /// The per-container summary (`C`).
     pub containers: bool,
+    /// Processes added up by name (`G`).
+    pub groups: bool,
 }
 
 impl Default for TuiConfig {
@@ -370,6 +375,7 @@ impl Default for TuiConfig {
             tree: false,
             kernel_threads: false,
             containers: false,
+            groups: false,
         }
     }
 }
@@ -385,6 +391,7 @@ impl TuiConfig {
             tree: self.tree,
             kernel_threads: self.kernel_threads,
             containers: self.containers,
+            groups: self.groups,
         }
     }
 
@@ -397,6 +404,7 @@ impl TuiConfig {
         self.tree = view.tree;
         self.kernel_threads = view.kernel_threads;
         self.containers = view.containers;
+        self.groups = view.groups;
     }
 }
 
@@ -1144,6 +1152,7 @@ impl Config {
                 ("tree", tui.tree),
                 ("kernel_threads", tui.kernel_threads),
                 ("containers", tui.containers),
+                ("groups", tui.groups),
             ] {
                 if on {
                     table.insert(key, toml_edit::value(true));
@@ -1458,6 +1467,7 @@ mod tests {
             sort: SortKey::Name,
             descending: false,
             tree: true,
+            groups: true,
             ..Default::default()
         });
         Config::save_tui(&path, &tui).unwrap();
@@ -1469,6 +1479,7 @@ mod tests {
         let loaded = Config::load(&path).unwrap().tui;
         assert_eq!(loaded.process_view().sort, SortKey::Name);
         assert!(!loaded.process_view().descending && loaded.tree);
+        assert!(loaded.process_view().groups);
         assert!(!loaded.show_widgets, "the rest stays");
 
         // Memory, smallest first: the order is written down.

@@ -29,7 +29,7 @@ use super::app::{App, ProcTableHit};
 use super::graph::{self, BrailleGraph};
 use rigtop_core::format;
 use rigtop_core::view::{
-    GpuRow, GraphSpan, LHM_HINT, Severity, SortKey, disk_rate_text, is_virtual_interface,
+    GpuRow, GraphSpan, LHM_HINT, ProcessGroup, Severity, SortKey, is_virtual_interface, rate_text,
     signal_name,
 };
 
@@ -187,10 +187,15 @@ fn draw_screen(
             draw_containers(frame, &containers, top);
             table_area = rest;
         }
-        draw_processes(frame, app, snapshot, table_area, table_state)
+        if app.shows_groups() {
+            draw_groups(frame, app, snapshot, table_area, table_state)
+        } else {
+            draw_processes(frame, app, snapshot, table_area, table_state)
+        }
     });
 
     if app.details
+        && !app.shows_groups()
         && let Some(pid) = app.selected_pid
     {
         draw_details(frame, right, app, snapshot, pid);
@@ -371,6 +376,7 @@ const HELP: [(&str, &[HelpKey]); 3] = [
             ("Enter", "process details", KeyScope::Host),
             ("e", "tree view", KeyScope::Host),
             ("t", "kernel threads", KeyScope::Host),
+            ("G", "totals per program", KeyScope::Host),
             ("C", "per-container usage", KeyScope::Host),
             ("x", "notify when it exits", KeyScope::Host),
             ("k K", "terminate / kill (asks)", KeyScope::Host),
@@ -2110,20 +2116,14 @@ fn draw_containers(
     frame.render_widget(table, area);
 }
 
-fn draw_processes(
-    frame: &mut Frame,
-    app: &App,
-    snapshot: &Snapshot,
-    area: Rect,
-    state: &mut TableState,
-) -> ProcTableHit {
-    let rows = app.process_rows();
-    let arrow = if app.sort_descending { "▼" } else { "▲" };
-    let mut title = vec![dim(format!(
-        " {} of {} ",
-        rows.len(),
-        snapshot.process_count
-    ))];
+/// The process box: what it lists (`count`) and the filter in the title,
+/// and the status message or as many of `hints` as fit at the bottom, the
+/// most important first.
+fn process_block(app: &App, count: String, hints: &[&str], width: u16) -> Block<'static> {
+    let mut title = vec![dim(format!(" {count} "))];
+    if let Some(name) = app.open_group.as_ref().filter(|_| app.groups) {
+        title.push(colored(format!("only {name} (Esc: all) "), WARN));
+    }
     if app.editing_filter || !app.filter.is_empty() {
         let cursor = if app.editing_filter { "_" } else { "" };
         title.push(colored(format!("filter: {}{cursor} ", app.filter), WARN));
@@ -2131,32 +2131,8 @@ fn draw_processes(
     let footer = match app.status() {
         Some(status) => Line::from(colored(format!(" {status} "), WARN)),
         None => {
-            // Build the hint string in priority order, dropping items from the
-            // right when the terminal is too narrow to show them all.
-            let hints: &[&str] = &[
-                " ? help",
-                "  ↑↓ select",
-                "  Enter details",
-                "  x notify on exit",
-                "  p pause",
-                "  [] priority",
-                "  C containers",
-                "  ←→ sort",
-                "  r reverse",
-                "  / filter",
-                "  e tree",
-                "  t kthreads",
-                "  v panels",
-                "  U update",
-                "  k term",
-                "  K kill",
-                "  +- interval",
-                "  g graph span",
-                "  a alerts",
-                "  q quit",
-            ];
-            // area.width includes the two border columns, subtract them.
-            let budget = area.width.saturating_sub(2) as usize;
+            // The width includes the two border columns, subtract them.
+            let budget = width.saturating_sub(2) as usize;
             let mut text = String::new();
             // Count terminal columns, not bytes: the arrows take 3 bytes each.
             let mut used = 0;
@@ -2172,120 +2148,44 @@ fn draw_processes(
             Line::from(dim(text))
         }
     };
-    let block = panel("proc", PROC_TITLE)
+    panel("proc", PROC_TITLE)
         .title_top(Line::from(title).right_aligned())
-        .title_bottom(footer);
+        .title_bottom(footer)
+}
 
-    let header_cell = |key: Option<SortKey>, text: &str| match key {
-        Some(key) if app.sort_key == key => Cell::from(format!("{text}{arrow}"))
-            .style(Style::default().fg(PROC_TITLE).add_modifier(Modifier::BOLD)),
-        _ => Cell::from(text.to_owned()),
-    };
-    let has_gpus = !snapshot.gpus.is_empty();
-    // Thread counts are not available everywhere (e.g. Windows).
-    let has_threads = snapshot.processes.iter().any(|p| p.threads.is_some());
-    let has_containers = snapshot.processes.iter().any(|p| p.container.is_some());
-    let columns = process_columns(
-        area.width.saturating_sub(2),
-        Optional {
-            gpus: has_gpus,
-            threads: has_threads,
-            containers: has_containers,
-        },
-        app.tree,
-    );
-    let header = Row::new(
-        columns
-            .iter()
-            .map(|c| header_cell(c.sort_key(), c.header())),
-    )
-    .style(Style::default().add_modifier(Modifier::BOLD));
+/// A column header, marked when the table is sorted by it.
+fn sortable_header(app: &App, key: Option<SortKey>, text: &str) -> Cell<'static> {
+    let (sort_key, descending) = app.shown_sort();
+    if key != Some(sort_key) {
+        return Cell::from(text.to_owned());
+    }
+    let arrow = if descending { "▼" } else { "▲" };
+    Cell::from(format!("{text}{arrow}"))
+        .style(Style::default().fg(PROC_TITLE).add_modifier(Modifier::BOLD))
+}
 
-    // Same column split as ratatui's Table (Flex::Start, one space apart),
-    // to cut long names with "…" and to map clicks to columns and rows.
-    let widths: Vec<Constraint> = columns.iter().map(|c| c.constraint(app.tree)).collect();
-    let inner = Rect {
-        x: area.x + 1,
-        y: area.y + 1,
-        width: area.width.saturating_sub(2),
-        height: area.height.saturating_sub(2),
-    };
-    let column_rects = Layout::horizontal(widths.clone())
-        .flex(Flex::Start)
-        .spacing(1)
-        .split(inner);
-    let width_of = |column: ProcColumn| {
-        let index = columns.iter().position(|c| *c == column);
-        index.map_or(0, |i| column_rects[i].width as usize)
-    };
-    let cut = |column: ProcColumn, text: &str| format::truncate(text, width_of(column));
+/// A CPU usage in percent of one core.
+fn cpu_cell(percent: f32) -> Cell<'static> {
+    let cpu = percent as f64;
+    Cell::from(Span::styled(
+        format!("{cpu:.1}"),
+        Style::default().fg(if cpu > 0.0 { percent_color(cpu) } else { DIM }),
+    ))
+}
 
-    let table_rows: Vec<Row> = rows
-        .iter()
-        .map(|row| {
-            let p = row.info;
-            let cpu = p.cpu_percent as f64;
-            Row::new(columns.iter().map(|column| match column {
-                ProcColumn::Pid => Cell::from(p.pid.to_string()),
-                ProcColumn::Program => {
-                    // Paused (`p`); the name makes room for it.
-                    let stopped = if rigtop_core::view::is_stopped(p) {
-                        " stopped"
-                    } else {
-                        ""
-                    };
-                    let prefix = dim(row.tree_prefix.clone());
-                    let room = width_of(ProcColumn::Program)
-                        .saturating_sub(prefix.width() + stopped.len());
-                    let name = format::truncate(&p.name, room);
-                    Cell::from(Line::from(vec![
-                        prefix,
-                        // Watched for its exit (`x`).
-                        if app.exit_watch.contains(p.pid) {
-                            colored(name, WARN)
-                        } else {
-                            Span::raw(name)
-                        },
-                        colored(stopped, WARN),
-                    ]))
-                }
-                ProcColumn::Command => Cell::from(dim(cut(ProcColumn::Command, &p.command))),
-                ProcColumn::Threads => {
-                    Cell::from(p.threads.map_or(String::new(), |t| t.to_string()))
-                }
-                ProcColumn::User => Cell::from(cut(ProcColumn::User, &p.user)),
-                ProcColumn::Container => Cell::from(colored(
-                    cut(
-                        ProcColumn::Container,
-                        p.container.as_deref().unwrap_or_default(),
-                    ),
-                    NET_TITLE,
-                )),
-                ProcColumn::Memory => Cell::from(format::bytes(p.memory_bytes)),
-                ProcColumn::Cpu => Cell::from(Span::styled(
-                    format!("{cpu:.1}"),
-                    Style::default().fg(if cpu > 0.0 { percent_color(cpu) } else { DIM }),
-                )),
-                ProcColumn::Disk => Cell::from(disk_rate_text(p)),
-                ProcColumn::Gpu => {
-                    Cell::from(row.gpu_percent.map_or(String::new(), |g| format!("{g:.0}")))
-                }
-                ProcColumn::Vram => Cell::from(Span::styled(
-                    row.vram_bytes.map_or(String::new(), format::bytes),
-                    Style::default().fg(GPU_TITLE),
-                )),
-            }))
-        })
-        .collect();
-
-    let table = Table::new(table_rows, widths)
-        .header(header)
-        .block(block)
-        .row_highlight_style(
-            Style::default()
-                .bg(Color::Rgb(45, 55, 80))
-                .add_modifier(Modifier::BOLD),
-        );
+/// Draws the rows of the process box with the selection, and returns where
+/// they went. `columns` are the sort keys and widths of the columns.
+fn draw_process_table(
+    frame: &mut Frame,
+    area: Rect,
+    state: &mut TableState,
+    rows: Vec<Row>,
+    header: Vec<Cell>,
+    columns: Vec<(Option<SortKey>, Constraint)>,
+    block: Block,
+) -> ProcTableHit {
+    let widths: Vec<Constraint> = columns.iter().map(|(_, width)| *width).collect();
+    let column_rects = split_columns(&widths, area);
     // When the list shrinks (filter, processes exiting), ratatui keeps the
     // old scroll offset and leaves rows hidden above an empty area. Pull the
     // offset back so the table is filled from the top whenever possible.
@@ -2294,8 +2194,17 @@ fn draw_processes(
     if state.offset() > max_offset {
         *state.offset_mut() = max_offset;
     }
+    let table = Table::new(rows, widths)
+        .header(Row::new(header).style(Style::default().add_modifier(Modifier::BOLD)))
+        .block(block)
+        .row_highlight_style(
+            Style::default()
+                .bg(Color::Rgb(45, 55, 80))
+                .add_modifier(Modifier::BOLD),
+        );
     frame.render_stateful_widget(table, area, state);
 
+    let inner = inner_area(area);
     ProcTableHit {
         header_y: inner.y,
         rows: Rect {
@@ -2306,10 +2215,253 @@ fn draw_processes(
         columns: columns
             .iter()
             .zip(column_rects.iter())
-            .map(|(column, rect)| (rect.x, rect.width, column.sort_key()))
+            .map(|((key, _), rect)| (rect.x, rect.width, *key))
             .collect(),
         offset: state.offset(),
     }
+}
+
+/// `area` without its borders.
+fn inner_area(area: Rect) -> Rect {
+    Rect {
+        x: area.x + 1,
+        y: area.y + 1,
+        width: area.width.saturating_sub(2),
+        height: area.height.saturating_sub(2),
+    }
+}
+
+/// Same column split as ratatui's Table (Flex::Start, one space apart), to
+/// cut long names with "…" and to map clicks to columns.
+fn split_columns(widths: &[Constraint], area: Rect) -> std::rc::Rc<[Rect]> {
+    Layout::horizontal(widths.to_vec())
+        .flex(Flex::Start)
+        .spacing(1)
+        .split(inner_area(area))
+}
+
+/// Columns of the table of programs: header, sort key and width.
+type GroupColumn = (&'static str, Option<SortKey>, u16);
+
+/// The columns that fit in `width`, in display order: Program, Mem and Cpu%
+/// always, then the others as space allows.
+fn group_columns(width: u16, has: Optional) -> Vec<GroupColumn> {
+    /// Program takes the remaining width, but at least this much.
+    const PROGRAM_WIDTH: u16 = 15;
+    let mut columns: Vec<GroupColumn> = vec![
+        ("Program", Some(SortKey::Name), PROGRAM_WIDTH),
+        ("Procs", None, 5),
+        ("Thr", Some(SortKey::Threads), 5),
+        ("Mem", Some(SortKey::Memory), 6),
+        ("Cpu%", Some(SortKey::Cpu), 6),
+        ("Disk", Some(SortKey::Disk), 7),
+        ("Gpu%", Some(SortKey::Gpu), 5),
+        ("VRAM", Some(SortKey::Vram), 6),
+    ];
+    columns.retain(|(name, ..)| match *name {
+        "Thr" => has.threads,
+        "Gpu%" | "VRAM" => has.gpus,
+        _ => true,
+    });
+    for name in ["Thr", "Disk", "VRAM", "Gpu%", "Procs"] {
+        // Every column but the last is followed by a space.
+        let used = columns.iter().map(|(.., w)| w + 1).sum::<u16>();
+        if used <= width + 1 {
+            break;
+        }
+        columns.retain(|(n, ..)| *n != name);
+    }
+    columns
+}
+
+/// The processes added up by name (`G`).
+fn draw_groups(
+    frame: &mut Frame,
+    app: &App,
+    snapshot: &Snapshot,
+    area: Rect,
+    state: &mut TableState,
+) -> ProcTableHit {
+    let groups = app.process_groups();
+    let shown: usize = groups.iter().map(|g| g.usage.processes).sum();
+    let block = process_block(
+        app,
+        format!(
+            "{} programs, {shown} of {}",
+            groups.len(),
+            snapshot.process_count
+        ),
+        &[
+            " ? help",
+            "  ↑↓ select",
+            "  Enter its processes",
+            "  G one by one",
+            "  ←→ sort",
+            "  r reverse",
+            "  / filter",
+            "  e tree",
+            "  Mem counts shared memory in each process",
+        ],
+        area.width,
+    );
+    let columns = group_columns(area.width.saturating_sub(2), Optional::of(snapshot));
+    let widths: Vec<Constraint> = columns
+        .iter()
+        .map(|&(name, _, width)| match name {
+            "Program" => Constraint::Fill(1),
+            _ => Constraint::Length(width),
+        })
+        .collect();
+    let program_width = split_columns(&widths, area)[0].width as usize;
+    let row = |group: &ProcessGroup| {
+        let usage = &group.usage;
+        Row::new(columns.iter().map(|&(column, ..)| {
+            match column {
+                "Program" => Cell::from(format::truncate(&group.name, program_width)),
+                "Procs" => Cell::from(usage.processes.to_string()),
+                "Thr" => Cell::from(usage.threads.map_or(String::new(), |t| t.to_string())),
+                "Mem" => Cell::from(format::bytes(usage.memory_bytes)),
+                "Cpu%" => cpu_cell(usage.cpu_percent),
+                "Disk" => Cell::from(rate_text(usage.disk_rate())),
+                "Gpu%" => Cell::from(
+                    usage
+                        .gpu_percent
+                        .map_or(String::new(), |g| format!("{g:.0}")),
+                ),
+                _ => Cell::from(colored(
+                    usage.vram_bytes.map_or(String::new(), format::bytes),
+                    GPU_TITLE,
+                )),
+            }
+        }))
+    };
+    let rows = groups.iter().map(row).collect();
+    let header = columns
+        .iter()
+        .map(|(name, key, _)| sortable_header(app, *key, name))
+        .collect();
+    let columns = columns
+        .iter()
+        .zip(&widths)
+        .map(|((_, key, _), width)| (*key, *width))
+        .collect();
+    draw_process_table(frame, area, state, rows, header, columns, block)
+}
+
+fn draw_processes(
+    frame: &mut Frame,
+    app: &App,
+    snapshot: &Snapshot,
+    area: Rect,
+    state: &mut TableState,
+) -> ProcTableHit {
+    let rows = app.process_rows();
+    let block = process_block(
+        app,
+        format!("{} of {}", rows.len(), snapshot.process_count),
+        &[
+            " ? help",
+            "  ↑↓ select",
+            "  Enter details",
+            "  x notify on exit",
+            "  p pause",
+            "  [] priority",
+            "  C containers",
+            "  G programs",
+            "  ←→ sort",
+            "  r reverse",
+            "  / filter",
+            "  e tree",
+            "  t kthreads",
+            "  v panels",
+            "  U update",
+            "  k term",
+            "  K kill",
+            "  +- interval",
+            "  g graph span",
+            "  a alerts",
+            "  q quit",
+        ],
+        area.width,
+    );
+    let tree = app.tree && !app.groups;
+    let columns = process_columns(area.width.saturating_sub(2), Optional::of(snapshot), tree);
+    let widths: Vec<Constraint> = columns.iter().map(|c| c.constraint(tree)).collect();
+    let column_rects = split_columns(&widths, area);
+    let width_of = |column: ProcColumn| {
+        let index = columns.iter().position(|c| *c == column);
+        index.map_or(0, |i| column_rects[i].width as usize)
+    };
+    let cut = |column: ProcColumn, text: &str| format::truncate(text, width_of(column));
+
+    let table_rows: Vec<Row> = rows
+        .iter()
+        .map(|row| {
+            let p = row.info;
+            let usage = &row.usage;
+            Row::new(columns.iter().map(|column| {
+                match column {
+                    ProcColumn::Pid => Cell::from(p.pid.to_string()),
+                    ProcColumn::Program => {
+                        // Paused (`p`); the name makes room for it.
+                        let stopped = if rigtop_core::view::is_stopped(p) {
+                            " stopped"
+                        } else {
+                            ""
+                        };
+                        let prefix = dim(row.tree_prefix.clone());
+                        let room = width_of(ProcColumn::Program)
+                            .saturating_sub(prefix.width() + stopped.len());
+                        let name = format::truncate(&p.name, room);
+                        Cell::from(Line::from(vec![
+                            prefix,
+                            // Watched for its exit (`x`).
+                            if app.exit_watch.contains(p.pid) {
+                                colored(name, WARN)
+                            } else {
+                                Span::raw(name)
+                            },
+                            colored(stopped, WARN),
+                        ]))
+                    }
+                    ProcColumn::Command => Cell::from(dim(cut(ProcColumn::Command, &p.command))),
+                    ProcColumn::Threads => {
+                        Cell::from(usage.threads.map_or(String::new(), |t| t.to_string()))
+                    }
+                    ProcColumn::User => Cell::from(cut(ProcColumn::User, &p.user)),
+                    ProcColumn::Container => Cell::from(colored(
+                        cut(
+                            ProcColumn::Container,
+                            p.container.as_deref().unwrap_or_default(),
+                        ),
+                        NET_TITLE,
+                    )),
+                    ProcColumn::Memory => Cell::from(format::bytes(usage.memory_bytes)),
+                    ProcColumn::Cpu => cpu_cell(usage.cpu_percent),
+                    ProcColumn::Disk => Cell::from(rate_text(usage.disk_rate())),
+                    ProcColumn::Gpu => Cell::from(
+                        usage
+                            .gpu_percent
+                            .map_or(String::new(), |g| format!("{g:.0}")),
+                    ),
+                    ProcColumn::Vram => Cell::from(Span::styled(
+                        usage.vram_bytes.map_or(String::new(), format::bytes),
+                        Style::default().fg(GPU_TITLE),
+                    )),
+                }
+            }))
+        })
+        .collect();
+    let header = columns
+        .iter()
+        .map(|c| sortable_header(app, c.sort_key(), c.header()))
+        .collect();
+    let columns = columns
+        .iter()
+        .zip(&widths)
+        .map(|(column, width)| (column.sort_key(), *width))
+        .collect();
+    draw_process_table(frame, area, state, table_rows, header, columns, block)
 }
 
 /// Columns of the process table.
@@ -2411,6 +2563,17 @@ struct Optional {
     gpus: bool,
     threads: bool,
     containers: bool,
+}
+
+impl Optional {
+    fn of(snapshot: &Snapshot) -> Self {
+        Self {
+            gpus: !snapshot.gpus.is_empty(),
+            // Thread counts are not available everywhere (e.g. Windows).
+            threads: snapshot.processes.iter().any(|p| p.threads.is_some()),
+            containers: snapshot.processes.iter().any(|p| p.container.is_some()),
+        }
+    }
 }
 
 /// Columns that fit in `width`: Pid, Program, Mem and Cpu% always, then
@@ -3131,6 +3294,43 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
         assert_eq!(app.sort_key, SortKey::Memory);
+    }
+
+    #[test]
+    fn programs_show_their_totals() {
+        let mut app = App::new(Config::default(), Duration::from_secs(1));
+        let mut snapshot = sample_snapshot();
+        let worker = |pid| ProcessInfo {
+            pid,
+            name: "worker".to_owned(),
+            cpu_percent: 60.0,
+            memory_bytes: 3 << 30,
+            ..Default::default()
+        };
+        snapshot.processes.extend([worker(10), worker(11)]);
+        snapshot.process_count = 3;
+        app.apply(Event::Snapshot(Box::new(snapshot)));
+        app.groups = true;
+        let screen = render(&mut app, 160, 50);
+        assert!(screen.contains("2 programs, 3 of 3"), "{screen}");
+        let row = screen.lines().find(|l| l.contains("worker")).unwrap();
+        for total in [" 2 ", "6.0G", "120.0"] {
+            assert!(row.contains(total), "{total}: {row}");
+        }
+        // The headers over the numbers sort by them.
+        let hit = app.proc_hit.clone().unwrap();
+        let keys: Vec<_> = hit.columns.iter().map(|c| c.2).collect();
+        assert_eq!(keys[0], Some(SortKey::Name));
+        assert!(keys.contains(&Some(SortKey::Vram)) && !keys.contains(&Some(SortKey::Pid)));
+        // Its processes, with a way back.
+        app.open_group = Some("worker".to_owned());
+        let screen = render(&mut app, 160, 50);
+        assert!(screen.contains("2 of 3 only worker (Esc: all)"), "{screen}");
+        assert!(!screen.contains("python"), "{screen}");
+        for (w, h) in [(20, 10), (1, 1), (80, 24), (44, 8)] {
+            app.open_group = None;
+            render(&mut app, w, h);
+        }
     }
 
     #[test]

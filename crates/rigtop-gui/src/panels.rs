@@ -12,8 +12,7 @@ use rigtop_core::snapshot::{
     device_matches_disk,
 };
 use rigtop_core::view::{
-    self, GpuRow, LHM_HINT, Severity, SortKey, disk_rate_text, is_virtual_interface, lhm_help,
-    signal_name,
+    self, GpuRow, LHM_HINT, Severity, SortKey, is_virtual_interface, lhm_help, signal_name,
 };
 use rigtop_core::worker::Command;
 
@@ -139,10 +138,16 @@ pub fn title_extras(ui: &mut Ui, pane: Pane, state: &mut GuiState) {
         }
         Pane::Network => network_title(ui, state),
         Pane::Processes => {
-            let shown = state.process_rows().len();
             let total = snapshot.process_count;
+            let count = if state.shows_groups() {
+                let groups = state.process_groups();
+                let shown: usize = groups.iter().map(|g| g.usage.processes).sum();
+                format!("{} programs, {shown} of {total}", groups.len())
+            } else {
+                format!("{} of {total}", state.process_rows().len())
+            };
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(dim(format!("{shown} of {total}")));
+                ui.label(dim(count));
             });
         }
         Pane::Gpu | Pane::Storage => {}
@@ -1523,6 +1528,129 @@ fn container_table(
     ui.separator();
 }
 
+/// A column header, marked when the table is sorted by it. True when it was
+/// clicked and sorts.
+fn column_header(ui: &mut Ui, name: &str, key: Option<SortKey>, sort: (SortKey, bool)) -> bool {
+    let (sort_key, descending) = sort;
+    let mut text = RichText::new(name).strong();
+    if key == Some(sort_key) {
+        let arrow = if descending { "▼" } else { "▲" };
+        text = RichText::new(format!("{name}{arrow}"))
+            .strong()
+            .color(widgets::PROC_TITLE);
+    }
+    let response = ui.add(egui::Label::new(text).sense(Sense::click()));
+    key.is_some() && response.clicked()
+}
+
+fn count_text(count: Option<u32>) -> String {
+    count.map_or(String::new(), |n| n.to_string())
+}
+
+/// A cell of the columns from "Mem" on, alike for processes and programs.
+fn usage_cell(ui: &mut Ui, column: &str, usage: &view::Usage) -> egui::Response {
+    match column {
+        "Mem" => ui.label(format::bytes(usage.memory_bytes)),
+        "Cpu%" => {
+            let cpu = usage.cpu_percent;
+            let color = if cpu > 0.0 { percent_color(cpu) } else { DIM };
+            ui.label(colored(format!("{cpu:.1}"), color))
+        }
+        "Disk" => ui
+            .label(view::rate_text(usage.disk_rate()))
+            .on_hover_text(format!(
+                "read {}, write {}",
+                format::rate(usage.read_bytes_per_sec),
+                format::rate(usage.write_bytes_per_sec)
+            )),
+        "Gpu%" => ui.label(
+            usage
+                .gpu_percent
+                .map_or(String::new(), |g| format!("{g:.0}")),
+        ),
+        _ => ui.label(colored(
+            usage.vram_bytes.map_or(String::new(), format::bytes),
+            widgets::GPU_TITLE,
+        )),
+    }
+}
+
+/// The processes added up by name; a click on one lists its processes.
+/// There is no menu: what ends or slows a process works on one at a time.
+fn group_table(ui: &mut Ui, state: &mut GuiState, panel_width: f32) {
+    let Some(snapshot) = &state.snapshot else {
+        return;
+    };
+    let has_gpus = !snapshot.gpus.is_empty();
+    let has_threads = snapshot.processes.iter().any(|p| p.threads.is_some());
+    let mut columns: Vec<(&'static str, Option<SortKey>, Option<f32>)> = vec![
+        ("Program", Some(SortKey::Name), None),
+        ("Procs", None, Some(48.0)),
+    ];
+    columns.extend(
+        PROC_COLUMNS
+            .into_iter()
+            .filter(|(name, key, _)| {
+                *name != "Program" && key.is_some_and(|key| key.applies_to_groups())
+            })
+            .filter(|(_, key, _)| has_gpus || !matches!(key, Some(SortKey::Gpu | SortKey::Vram)))
+            .filter(|(_, key, _)| has_threads || *key != Some(SortKey::Threads)),
+    );
+    fit_columns(&mut columns, panel_width, ui.spacing().item_spacing.x);
+
+    let mut table = TableBuilder::new(ui)
+        .id_salt("proc_groups")
+        .striped(true)
+        .resizable(true)
+        .sense(Sense::click())
+        .auto_shrink(false)
+        .cell_layout(Layout::left_to_right(Align::Center));
+    for (_, _, width) in &columns {
+        table = table.column(match width {
+            Some(w) => Column::initial(*w).at_least(30.0).clip(true),
+            None => Column::remainder().at_least(60.0).clip(true),
+        });
+    }
+    let groups = state.process_groups();
+    let sort = state.shown_sort();
+    let mut sort_clicked = None;
+    let mut open = None;
+    table
+        .header(ROW_HEIGHT + 4.0, |mut header| {
+            for (name, key, _) in &columns {
+                header.col(|ui| {
+                    if column_header(ui, name, *key, sort) {
+                        sort_clicked = *key;
+                    }
+                });
+            }
+        })
+        .body(|body| {
+            body.rows(ROW_HEIGHT, groups.len(), |mut row| {
+                let group = &groups[row.index()];
+                for (name, _, _) in &columns {
+                    row.col(|ui| {
+                        match *name {
+                            "Program" => ui.label(&group.name),
+                            "Procs" => ui.label(group.usage.processes.to_string()),
+                            "Thr" => ui.label(count_text(group.usage.threads)),
+                            name => usage_cell(ui, name, &group.usage),
+                        };
+                    });
+                }
+                if row.response().on_hover_text("list its processes").clicked() {
+                    open = Some(group.name.clone());
+                }
+            });
+        });
+    if let Some(key) = sort_clicked {
+        state.toggle_sort(key);
+    }
+    if open.is_some() {
+        state.open_group = open;
+    }
+}
+
 fn processes(ui: &mut Ui, state: &mut GuiState) {
     // Measured before anything is drawn: content wider than the panel (the
     // filter row on a narrow one) would widen the layout and hide columns.
@@ -1541,8 +1669,26 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
                 .hint_text("name, command, user, container or pid")
                 .desired_width((panel_width * 0.35).clamp(80.0, 220.0)),
         );
-        ui.checkbox(&mut state.tree, "tree")
-            .on_hover_text("show processes under their parents");
+        // One or the other; the tree comes back after the programs.
+        let mut tree = state.tree && !state.groups;
+        if ui
+            .checkbox(&mut tree, "tree")
+            .on_hover_text("show processes under their parents")
+            .changed()
+        {
+            state.tree = tree;
+            state.groups = false;
+        }
+        if ui
+            .checkbox(&mut state.groups, "by program")
+            .on_hover_text(
+                "add up the processes of the same name; click one to list them.\n\
+                 Memory they share counts in each of them.",
+            )
+            .changed()
+        {
+            state.open_group = None;
+        }
         ui.checkbox(&mut state.show_kernel_threads, "kernel threads");
         if !containers.is_empty() {
             ui.checkbox(&mut state.show_containers, "containers")
@@ -1559,6 +1705,7 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
             status => {
                 let note = match status {
                     Some(status) => colored(status, WARN),
+                    None if state.shows_groups() => dim("click a program for its processes"),
                     None => dim("right-click a process for actions"),
                 };
                 ui.allocate_ui(vec2(room, ROW_HEIGHT), |ui| {
@@ -1571,6 +1718,19 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
     if state.show_containers && !containers.is_empty() {
         container_table(ui, state, &containers);
     }
+
+    if state.shows_groups() {
+        return group_table(ui, state, panel_width);
+    }
+    if let Some(name) = state.open_group.clone().filter(|_| state.groups) {
+        ui.horizontal(|ui| {
+            if ui.button("‹ all programs").clicked() {
+                state.open_group = None;
+            }
+            ui.label(colored(name, widgets::PROC_TITLE));
+        });
+    }
+    let show_tree = state.tree && !state.groups;
 
     let has_gpus = state.snapshot.as_ref().is_some_and(|s| !s.gpus.is_empty());
     // Thread counts are not available everywhere (e.g. Windows).
@@ -1590,7 +1750,7 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
         .copied()
         .map(|(name, key, width)| match name {
             // Room for the lines before the names.
-            "Program" if state.tree => (name, key, Some(210.0)),
+            "Program" if show_tree => (name, key, Some(210.0)),
             _ => (name, key, width),
         })
         .collect();
@@ -1603,7 +1763,7 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
 
     let mut table = TableBuilder::new(ui)
         // Separate column widths for the list and the tree.
-        .id_salt(if state.tree { "proc_tree" } else { "proc" })
+        .id_salt(if show_tree { "proc_tree" } else { "proc" })
         .striped(true)
         .resizable(true)
         .sense(Sense::click())
@@ -1627,24 +1787,13 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
     let mut watch = None;
     // Rows are computed once per frame; the closures below only read them.
     let rows = state.process_rows();
-    let (sort_key, descending, selected_pid) =
-        (state.sort_key, state.sort_descending, state.selected_pid);
+    let (sort, selected_pid) = (state.shown_sort(), state.selected_pid);
     table
         .header(ROW_HEIGHT + 4.0, |mut header| {
             for (name, key, _) in &columns {
                 header.col(|ui| {
-                    let mut text = RichText::new(*name).strong();
-                    if key.is_some() && *key == Some(sort_key) {
-                        let arrow = if descending { "▼" } else { "▲" };
-                        text = RichText::new(format!("{name}{arrow}"))
-                            .strong()
-                            .color(widgets::PROC_TITLE);
-                    }
-                    let response = ui.add(egui::Label::new(text).sense(Sense::click()));
-                    if let Some(key) = key
-                        && response.clicked()
-                    {
-                        sort_clicked = Some(*key);
+                    if column_header(ui, name, *key, sort) {
+                        sort_clicked = *key;
                     }
                 });
             }
@@ -1653,6 +1802,7 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
             body.rows(ROW_HEIGHT, rows.len(), |mut row| {
                 let process = &rows[row.index()];
                 let p = process.info;
+                let usage = &process.usage;
                 row.set_selected(selected_pid == Some(p.pid));
                 for (name, _, _) in &columns {
                     row.col(|ui| {
@@ -1676,7 +1826,7 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
                                 name
                             }
                             "Command" => ui.label(dim(&p.command)),
-                            "Thr" => ui.label(p.threads.map_or(String::new(), |t| t.to_string())),
+                            "Thr" => ui.label(count_text(usage.threads)),
                             "User" => ui.label(&p.user),
                             "Container" => ui.add(
                                 egui::Label::new(colored(
@@ -1685,26 +1835,7 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
                                 ))
                                 .truncate(),
                             ),
-                            "Mem" => ui.label(format::bytes(p.memory_bytes)),
-                            "Cpu%" => {
-                                let cpu = p.cpu_percent;
-                                let color = if cpu > 0.0 { percent_color(cpu) } else { DIM };
-                                ui.label(colored(format!("{cpu:.1}"), color))
-                            }
-                            "Disk" => ui.label(disk_rate_text(p)).on_hover_text(format!(
-                                "read {}, write {}",
-                                format::rate(p.read_bytes_per_sec),
-                                format::rate(p.write_bytes_per_sec)
-                            )),
-                            "Gpu%" => ui.label(
-                                process
-                                    .gpu_percent
-                                    .map_or(String::new(), |g| format!("{g:.0}")),
-                            ),
-                            _ => ui.label(colored(
-                                process.vram_bytes.map_or(String::new(), format::bytes),
-                                widgets::GPU_TITLE,
-                            )),
+                            name => usage_cell(ui, name, usage),
                         };
                     });
                 }

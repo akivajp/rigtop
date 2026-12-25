@@ -151,6 +151,7 @@ rigtop --help   # options (--interval-ms, --config, --host, --dump-json, ...)
 | `k` / `K` | seçili işleme SIGTERM / SIGKILL gönder (önce sorar) |
 | `p` | seçili işlemi duraklat (SIGSTOP, önce sorar) veya duraklatılmışsa devam ettir (SIGCONT); duraklatılanlar `stopped` olarak işaretlenir (Linux, macOS; uzak ana bilgisayarlar için rigtop 0.22 veya üzeri gerekir) |
 | `C` | her konteynerin ne kullandığını (işlemler, CPU, bellek, GPU) işlem tablosunun üzerinde göster; `/` ve adı yazarak işlemlerini listele |
+| `G` | her programın (aynı adlı) işlemlerini topla: sayısı, CPU, bellek, disk, GPU ve VRAM. `Enter` seçili programın işlemlerini listeler, `Esc` geri döner; sonlandırma, duraklatma ve öncelik programın tamamında değil, bu işlemlerde çalışır. Hangi işlemlerin sayılacağını filtre ve `t` belirler |
 | `]` / `[` | seçili işlemin önceliğini 5 nice adımı düşür / yükselt (yükseltmek root gerektirir; Linux, macOS; uzak ana bilgisayarlar için rigtop 0.22 veya üzeri gerekir) |
 | `n` | ağ arayüzünü değiştir |
 | `i` | arayüzün adreslerini (ve `[network] public_ip` ile genel adresi) göster veya gizle, ör. ekran görüntüsü almadan önce |
@@ -165,6 +166,8 @@ rigtop --help   # options (--interval-ms, --config, --host, --dump-json, ...)
 
 Fare desteği açıkken çoğu terminal Shift+sürükle ile metin seçer.
 
+Birden çok işlemin toplamı, işlemlerin paylaştığı belleği (örneğin kütüphaneleri) her işlem için ayrı ayrı sayar; bu yüzden gerçekte birlikte kullandıklarından fazladır. Bu, programlar ve konteynerler için, GUI'de de geçerlidir.
+
 ### GUI
 
 ![rigtop-gui: aynı paneller yerel bir pencerede, akıcı grafikler ve göstergelerle, yeniden boyutlandırılabilir ve yeniden düzenlenebilir; burada işlem ağacı, konteyner sütununda bir libvirt sanal makinesi ve arayüzün adresleriyle](docs/images/rigtop-gui.png)
@@ -173,7 +176,7 @@ Fare desteği açıkken çoğu terminal Shift+sürükle ile metin seçer.
 cargo run --release -p rigtop-gui            # same options: --interval-ms, --config
 ```
 
-Yeniden boyutlandırmak için panel kenarlıklarını, yeniden düzenlemek için panel başlıklarını sürükleyin. Sıralamak için bir sütun başlığına tıklayın, işlemleri üst işlemlerinin altında göstermek için "tree" kutucuğunu, her konteynerin kullanımını görmek için "containers" kutucuğunu işaretleyin (işlemlerini listelemek için birine tıklayın), ayrıntıları için bir işleme çift tıklayın (veya sağ tık → "Details…"), duraklatmak veya devam ettirmek, önceliğini değiştirmek, sonlandırmak veya öldürmek (duraklatma ve sonlandırma önce sorar) ya da "Notify when it exits" (masaüstü bildirimi ve uyarı geçmişinde bir girdi; uzak ana bilgisayarlar için rigtop 0.19 veya üzeri gerekir) için sağ tıklayın ve listeden ağ arayüzünü seçin.
+Yeniden boyutlandırmak için panel kenarlıklarını, yeniden düzenlemek için panel başlıklarını sürükleyin. Sıralamak için bir sütun başlığına tıklayın, işlemleri üst işlemlerinin altında göstermek için "tree" kutucuğunu, her konteynerin kullanımını görmek için "containers" kutucuğunu işaretleyin (işlemlerini listelemek için birine tıklayın), aynı adlı işlemleri toplamak için "by program" kutucuğunu işaretleyin (işlemlerini listelemek için birine tıklayın), ayrıntıları için bir işleme çift tıklayın (veya sağ tık → "Details…"), duraklatmak veya devam ettirmek, önceliğini değiştirmek, sonlandırmak veya öldürmek (duraklatma ve sonlandırma önce sorar) ya da "Notify when it exits" (masaüstü bildirimi ve uyarı geçmişinde bir girdi; uzak ana bilgisayarlar için rigtop 0.19 veya üzeri gerekir) için sağ tıklayın ve listeden ağ arayüzünü seçin.
 
 Ctrl + fare tekerleği, Ctrl + `+` / `-` / `0` veya CPU paneli başlığındaki `A-` / `A+` düğmeleriyle yakınlaştırın. Yakınlaştırma düzeyi, panel düzeni ve işlem listesinin sıralama, ağaç ve onay kutuları bir sonraki başlangıçta geri yüklenir (işlem listesi ayarları her ana bilgisayar için saklanır); "panels…" her paneli gösterir veya gizler (diğerleri boşluğu doldurur) ve "reset layout" tüm panellerle varsayılan düzeni geri getirir. Yanındaki "graph" düğmesi grafiklerin kapsadığı süreyi ayarlar (genişliğe sığdır veya son 1, 5, 15 dakika, 1, 6 ya da 24 saat) ve bir sonraki başlangıçta da geri yüklenir. "alerts…" her ana bilgisayarın şu anki uyarılarını (her biri için 1 saat, 1 gün, temizlenene kadar erteleme düğmeleriyle) ve oturumlar arasında (`~/.local/state/rigtop/` içinde) saklanan geçmişini listeler; siz bakana kadar yeni uyarıların sayısını kendi renginde gösterir. Ertelenen bir uyarı durum noktalarından, kartlardan ve bildirimlerden (TUI ve `rigtop --watch` dahil, aynı listeyi paylaşırlar) çıkarılır ve erteleme bittiğinde hâlâ devam ediyorsa yeniden duyurulur. CPU çekirdeklerinin altındaki "sensors…" (veya bir sensörün adına tıklamak), tüm sıcaklık ve fanları adlandırmak veya gizlemek için listeleyen bir pencere açar; [yapılandırma](#yapılandırma) dosyasına `[sensors]` bölümünü kaydeder.
 
@@ -439,11 +442,13 @@ hidden_panels = []   # e.g. ["gpu", "network"]
 show_widgets = true  # the widget column (`w`)
 # The process table as the keys leave it, kept by rigtop: the sort column
 # ("pid", "name", "threads", "user", "container", "memory", "cpu", "disk",
-# "gpu", "vram"), the tree (`e`), kernel threads (`t`), containers (`C`).
+# "gpu", "vram"), the tree (`e`), kernel threads (`t`), containers (`C`),
+# processes added up by name (`G`).
 sort = "cpu"
 tree = false
 kernel_threads = false
 containers = false
+groups = false
 
 [network]
 # The network panel shows the interface's addresses (IPv4, then the first

@@ -10,7 +10,8 @@ use ratatui::layout::{Position, Rect};
 use ratatui::widgets::TableState;
 use rigtop_core::config::ProcessView;
 use rigtop_core::view::{
-    self, ExitWatch, GraphSpan, MetricHistory, ProcessQuery, ProcessRow, Severity, SortKey,
+    self, ExitWatch, GraphSpan, MetricHistory, ProcessGroup, ProcessQuery, ProcessRow, Severity,
+    SortKey,
 };
 use rigtop_core::worker::{Command, Event};
 use rigtop_core::{Config, ProcessSignal, Snapshot};
@@ -55,6 +56,12 @@ pub struct App {
     pub tree: bool,
     /// The per-container summary above the process table (`C`).
     pub show_containers: bool,
+    /// Processes added up by name (`G`), over the tree.
+    pub groups: bool,
+    /// The program whose processes are listed instead (`Enter`).
+    pub open_group: Option<String>,
+    /// Selected program, tracked by name like [`App::selected_pid`].
+    pub selected_group: Option<String>,
     pub filter: String,
     /// Whether keystrokes currently edit the filter.
     pub editing_filter: bool,
@@ -113,6 +120,9 @@ impl App {
             show_kernel_threads: view.kernel_threads,
             tree: view.tree,
             show_containers: view.containers,
+            groups: view.groups,
+            open_group: None,
+            selected_group: None,
             filter: String::new(),
             editing_filter: false,
             selected_pid: None,
@@ -199,26 +209,89 @@ impl App {
         self.status = Some((message, Instant::now()));
     }
 
+    /// What the process table shows of a snapshot.
+    fn process_query(&self) -> ProcessQuery<'_> {
+        ProcessQuery {
+            sort_key: self.sort_key,
+            descending: self.sort_descending,
+            filter: &self.filter,
+            show_kernel_threads: self.show_kernel_threads,
+            tree: self.tree && !self.groups,
+            name: self.open_group.as_deref().filter(|_| self.groups),
+        }
+    }
+
     /// Processes after filtering and sorting, joined with GPU usage.
     pub fn process_rows(&self) -> Vec<ProcessRow<'_>> {
-        let Some(snapshot) = &self.snapshot else {
-            return Vec::new();
-        };
-        view::process_rows(
-            snapshot,
-            &ProcessQuery {
-                sort_key: self.sort_key,
-                descending: self.sort_descending,
-                filter: &self.filter,
-                show_kernel_threads: self.show_kernel_threads,
-                tree: self.tree,
-            },
-        )
+        match &self.snapshot {
+            Some(snapshot) => view::process_rows(snapshot, &self.process_query()),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether the table lists programs ([`App::process_groups`]) rather
+    /// than processes.
+    pub fn shows_groups(&self) -> bool {
+        self.groups && self.open_group.is_none()
+    }
+
+    /// Processes after filtering, added up by name and sorted.
+    pub fn process_groups(&self) -> Vec<ProcessGroup> {
+        match &self.snapshot {
+            Some(snapshot) => view::process_groups(snapshot, &self.process_query()),
+            None => Vec::new(),
+        }
+    }
+
+    /// Rows of the table, of processes or programs.
+    fn row_count(&self) -> usize {
+        if self.shows_groups() {
+            self.process_groups().len()
+        } else {
+            self.process_rows().len()
+        }
+    }
+
+    /// The column the table is sorted by, and whether the largest is first.
+    pub fn shown_sort(&self) -> (SortKey, bool) {
+        if self.shows_groups() {
+            view::group_sort(self.sort_key, self.sort_descending)
+        } else {
+            (self.sort_key, self.sort_descending)
+        }
+    }
+
+    /// Selects the row at `index`, remembering what it shows.
+    fn select_row(&mut self, index: usize) {
+        if self.shows_groups() {
+            let name = self.process_groups().into_iter().nth(index).map(|g| g.name);
+            if name.is_some() {
+                self.table_state.select(Some(index));
+                self.selected_group = name;
+            }
+        } else if let Some(pid) = self.process_rows().get(index).map(|r| r.info.pid) {
+            self.table_state.select(Some(index));
+            self.selected_pid = Some(pid);
+        }
     }
 
     /// Synchronizes the table selection index with `selected_pid` after the
     /// rows were re-sorted or filtered. Call before drawing.
     pub fn sync_selection(&mut self) {
+        if self.shows_groups() {
+            let groups = self.process_groups();
+            let index = self
+                .selected_group
+                .as_ref()
+                .and_then(|name| groups.iter().position(|g| g.name == *name))
+                // Its last process exited: keep the cursor at the same row.
+                .unwrap_or_else(|| self.table_state.selected().unwrap_or(0))
+                .min(groups.len().saturating_sub(1));
+            self.selected_group = groups.get(index).map(|g| g.name.clone());
+            self.table_state
+                .select(self.selected_group.is_some().then_some(index));
+            return;
+        }
         let pids: Vec<u32> = self.process_rows().iter().map(|r| r.info.pid).collect();
         if pids.is_empty() {
             self.table_state.select(None);
@@ -277,11 +350,26 @@ impl App {
                 return None;
             }
         }
-        let rows_len = self.process_rows().len();
+        if self.shows_groups()
+            && matches!(key.code, KeyCode::Char('k' | 'K' | 'p' | ']' | '[' | 'x'))
+        {
+            // One key must not reach many processes; nor may it reach the
+            // one that was selected before, out of sight.
+            self.set_status("that works on one process: Enter lists them".to_owned());
+            return None;
+        }
+        let rows_len = self.row_count();
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Enter if self.shows_groups() => {
+                self.sync_selection();
+                self.open_group = self.selected_group.clone();
+                self.sync_selection();
+            }
             KeyCode::Enter => self.details = self.selected_pid.is_some(),
             KeyCode::Esc if !self.filter.is_empty() => self.filter.clear(),
+            // From the processes of a program back to the programs.
+            KeyCode::Esc => self.open_group = None,
             KeyCode::Up => self.move_selection(-1, rows_len),
             KeyCode::Down => self.move_selection(1, rows_len),
             KeyCode::PageUp => self.move_selection(-20, rows_len),
@@ -290,7 +378,10 @@ impl App {
             KeyCode::End => self.move_selection(isize::MAX / 2, rows_len),
             KeyCode::Left => self.step_sort(-1),
             KeyCode::Right => self.step_sort(1),
-            KeyCode::Char('r') => self.sort_descending = !self.sort_descending,
+            KeyCode::Char('r') => {
+                (self.sort_key, self.sort_descending) = self.shown_sort();
+                self.sort_descending = !self.sort_descending;
+            }
             KeyCode::Char('/') | KeyCode::Char('f') => self.editing_filter = true,
             KeyCode::Char('t') => {
                 self.show_kernel_threads = !self.show_kernel_threads;
@@ -314,8 +405,12 @@ impl App {
                 };
                 self.set_status(status.to_owned());
             }
+            KeyCode::Char('G') => self.toggle_groups(),
             KeyCode::Char('e') => {
-                self.tree = !self.tree;
+                // From the programs always to the tree.
+                self.tree = !self.tree || self.groups;
+                self.groups = false;
+                self.open_group = None;
                 self.set_status(if self.tree { "tree view" } else { "list view" }.to_owned());
             }
             KeyCode::Char('n') => self.cycle_interface(),
@@ -357,18 +452,40 @@ impl App {
         }
         let current = self.table_state.selected().unwrap_or(0) as isize;
         let next = (current + delta).clamp(0, rows_len as isize - 1) as usize;
-        self.table_state.select(Some(next));
-        // Resolve the pid of the new row so the selection sticks to it.
-        self.selected_pid = self.process_rows().get(next).map(|r| r.info.pid);
+        // Resolves what the new row shows so the selection sticks to it.
+        self.select_row(next);
+    }
+
+    /// Shows the processes added up by name, or one by one again.
+    fn toggle_groups(&mut self) {
+        self.groups = !self.groups;
+        self.open_group = None;
+        self.details = false;
+        if self.groups {
+            // Start at the program of the selected process.
+            if let Some(name) = self.selected_process().map(|p| p.name.clone()) {
+                self.selected_group = Some(name);
+            }
+        }
+        self.set_status(
+            if self.groups {
+                "processes added up by name"
+            } else {
+                "processes one by one"
+            }
+            .to_owned(),
+        );
     }
 
     fn step_sort(&mut self, delta: isize) {
-        let index = SortKey::ALL
-            .iter()
-            .position(|k| *k == self.sort_key)
-            .unwrap_or(0) as isize;
-        let len = SortKey::ALL.len() as isize;
-        self.set_sort(SortKey::ALL[(index + delta).rem_euclid(len) as usize]);
+        let groups = self.shows_groups();
+        let keys: Vec<SortKey> = SortKey::ALL
+            .into_iter()
+            .filter(|key| !groups || key.applies_to_groups())
+            .collect();
+        let current = self.shown_sort().0;
+        let index = keys.iter().position(|k| *k == current).unwrap_or(0) as isize;
+        self.set_sort(keys[(index + delta).rem_euclid(keys.len() as isize) as usize]);
     }
 
     /// How the process table is sorted and what it shows.
@@ -379,6 +496,7 @@ impl App {
             tree: self.tree,
             kernel_threads: self.show_kernel_threads,
             containers: self.show_containers,
+            groups: self.groups,
         }
     }
 
@@ -389,11 +507,16 @@ impl App {
         self.tree = view.tree;
         self.show_kernel_threads = view.kernel_threads;
         self.show_containers = view.containers;
+        if self.groups != view.groups {
+            self.groups = view.groups;
+            self.open_group = None;
+        }
     }
 
     /// Sorts by `key` in its natural direction, or reverses the order when
     /// it is already the sort key (like clicking a column header twice).
     fn toggle_sort(&mut self, key: SortKey) {
+        (self.sort_key, self.sort_descending) = self.shown_sort();
         if self.sort_key == key {
             self.sort_descending = !self.sort_descending;
         } else {
@@ -434,17 +557,14 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) if in_rows => {
                 let index = hit.offset + (mouse.row - hit.rows.y) as usize;
-                if let Some(pid) = self.process_rows().get(index).map(|r| r.info.pid) {
-                    self.table_state.select(Some(index));
-                    self.selected_pid = Some(pid);
-                }
+                self.select_row(index);
             }
             MouseEventKind::ScrollUp if in_rows || on_header => {
-                let len = self.process_rows().len();
+                let len = self.row_count();
                 self.move_selection(-WHEEL_STEP, len);
             }
             MouseEventKind::ScrollDown if in_rows || on_header => {
-                let len = self.process_rows().len();
+                let len = self.row_count();
                 self.move_selection(WHEEL_STEP, len);
             }
             _ => {}
@@ -658,8 +778,8 @@ mod tests {
         ]);
         let rows = app.process_rows();
         let python = rows.iter().find(|r| r.info.pid == 30).unwrap();
-        assert_eq!(python.vram_bytes, Some(4 << 30));
-        assert_eq!(python.gpu_percent, Some(80.0));
+        assert_eq!(python.usage.vram_bytes, Some(4 << 30));
+        assert_eq!(python.usage.gpu_percent, Some(80.0));
         // Step from "cpu" past "disk" to "gpu" sorting: the GPU user comes first.
         app.handle_key(key(KeyCode::Right));
         assert_eq!(app.sort_key, SortKey::Disk);
@@ -767,6 +887,97 @@ mod tests {
         assert_eq!(app.status(), Some("no process runs in a container here"));
         app.handle_key(key(KeyCode::Char('C')));
         assert!(!app.show_containers);
+    }
+
+    fn group_names(app: &App) -> Vec<String> {
+        app.process_groups().into_iter().map(|g| g.name).collect()
+    }
+
+    #[test]
+    fn capital_g_adds_processes_up_by_name() {
+        let mut app = app_with(vec![
+            process(10, "bash", 5.0, false),
+            process(30, "python", 4.0, false),
+            process(31, "python", 3.0, false),
+        ]);
+        app.selected_pid = Some(10);
+        app.handle_key(key(KeyCode::Char('G')));
+        assert!(app.shows_groups() && app.process_view().groups);
+        assert_eq!(group_names(&app), ["python", "bash"]);
+        app.sync_selection();
+        assert_eq!(app.selected_group.as_deref(), Some("bash"));
+        assert_eq!(app.table_state.selected(), Some(1));
+
+        // Enter lists the processes of the selected one, Esc goes back.
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(app.selected_group.as_deref(), Some("python"));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(!app.shows_groups() && !app.details);
+        assert_eq!(pids(&app), [30, 31]);
+        assert_eq!(app.selected_pid, Some(30), "one that is listed");
+        // Esc clears a filter first.
+        app.filter = "31".to_owned();
+        assert_eq!(pids(&app), [31]);
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(pids(&app), [30, 31]);
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.shows_groups());
+
+        // `e` leads to the tree, `G` back to how it was before.
+        app.handle_key(key(KeyCode::Char('e')));
+        assert!(app.tree && !app.groups);
+        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(key(KeyCode::Char('G')));
+        assert!(app.tree && !app.groups);
+    }
+
+    #[test]
+    fn a_program_cannot_be_ended_or_reniced() {
+        let mut app = app_with(vec![
+            process(30, "python", 4.0, false),
+            process(31, "python", 3.0, false),
+        ]);
+        // Selected in the list before: not to be reached from the programs.
+        app.selected_pid = Some(30);
+        app.handle_key(key(KeyCode::Char('G')));
+        app.sync_selection();
+        for c in ['k', 'K', 'p', ']', '[', 'x'] {
+            assert!(app.handle_key(key(KeyCode::Char(c))).is_none(), "{c}");
+            assert!(app.confirm.is_none(), "{c}");
+            assert!(app.exit_watch.pids().is_empty(), "{c}");
+        }
+        assert!(app.status().is_some_and(|s| s.contains("Enter")));
+        // Its processes can, one at a time.
+        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(key(KeyCode::Down));
+        app.handle_key(key(KeyCode::Char('k')));
+        assert_eq!(app.confirm.as_ref().map(|c| c.pid), Some(31));
+    }
+
+    #[test]
+    fn programs_sort_by_their_own_columns() {
+        let mut app = app_with(vec![
+            process(10, "bash", 5.0, false),
+            process(30, "python", 9.0, false),
+        ]);
+        app.sort_key = SortKey::Pid;
+        app.sort_descending = false;
+        app.handle_key(key(KeyCode::Char('G')));
+        // No pid column: by CPU for now, and by pid again in the list.
+        assert_eq!(app.shown_sort(), (SortKey::Cpu, true));
+        assert_eq!(group_names(&app), ["python", "bash"]);
+        app.handle_key(key(KeyCode::Char('G')));
+        assert_eq!(app.shown_sort(), (SortKey::Pid, false));
+        // The keys start from what is shown and skip the missing columns.
+        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(key(KeyCode::Char('r')));
+        assert_eq!(app.shown_sort(), (SortKey::Cpu, false));
+        app.handle_key(key(KeyCode::Left));
+        app.handle_key(key(KeyCode::Left));
+        assert_eq!(app.shown_sort(), (SortKey::Threads, true));
+        app.handle_key(key(KeyCode::Left));
+        app.handle_key(key(KeyCode::Left));
+        assert_eq!(app.shown_sort(), (SortKey::Vram, true), "wraps around");
     }
 
     #[test]
