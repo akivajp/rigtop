@@ -537,6 +537,7 @@ fn apply_config(
         View::Host(index) => hosts.get(index).map(|h| h.spec.name.clone()),
         View::Overview => None,
     };
+    let names: Vec<String> = hosts.iter().map(|h| h.spec.name.clone()).collect();
     let mut previous = std::mem::take(hosts);
     for spec in specs {
         match previous
@@ -552,6 +553,13 @@ fn apply_config(
         }
     }
     let mut stopped: Vec<Worker> = previous.into_iter().map(|h| h.worker).collect();
+    // The update window knows its hosts by index: `y` must not update another.
+    screen.update = screen.update.take().and_then(|window| {
+        window.moved(|index| {
+            let name = names.get(index)?;
+            hosts.iter().position(|h| h.spec.name == *name)
+        })
+    });
     // This machine's collector reads these settings when it starts.
     if old.smart != config.smart
         || old.btrfs != config.btrfs
@@ -1044,6 +1052,60 @@ mod tests {
         assert!(screen.help);
         press(&mut screen, KeyCode::Esc);
         assert!(!screen.help);
+    }
+
+    #[test]
+    fn an_update_question_follows_its_host_through_a_reload() {
+        use rigtop_core::demo::DemoHost;
+
+        let spec = |name: &str| HostSpec {
+            name: name.to_owned(),
+            kind: HostKind::Demo(DemoHost::Nas),
+            sections: Vec::new(),
+            alerts: Default::default(),
+        };
+        let config = Config::default();
+        let second = Duration::from_secs(1);
+        let mut hosts: Vec<HostTui> = ["local", "gone", "nas"]
+            .map(|name| HostTui::start(spec(name), &config, second))
+            .into();
+        let mut reload = Reload {
+            watcher: None,
+            config: config.clone(),
+            host_specs: Box::new(move |_| vec![spec("local"), spec("nas")]),
+            interval_override: None,
+            demo: true,
+        };
+        let ask = |index| {
+            Some(UpdateWindow::Confirm {
+                target: Target::Host(index),
+                text: String::new(),
+            })
+        };
+        let mut screen = screen();
+        screen.update = ask(2);
+        apply_config(
+            config.clone(),
+            &mut reload,
+            &mut hosts,
+            &mut screen,
+            &mut Vec::new(),
+        );
+        let Some(UpdateWindow::Confirm { target, .. }) = &screen.update else {
+            panic!("the question stays");
+        };
+        assert_eq!(*target, Target::Host(1), "still nas");
+
+        // The host asked about is gone, and so is the question.
+        reload.host_specs = Box::new(move |_| vec![spec("local")]);
+        apply_config(
+            config,
+            &mut reload,
+            &mut hosts,
+            &mut screen,
+            &mut Vec::new(),
+        );
+        assert!(screen.update.is_none());
     }
 
     #[test]

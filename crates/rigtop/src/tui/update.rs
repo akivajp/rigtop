@@ -54,6 +54,40 @@ pub enum UpdateWindow {
 }
 
 impl UpdateWindow {
+    /// Follows the hosts to their places in an edited host list: `place`
+    /// gives a host's new index, if it is still there. Returns `None` when
+    /// the window asked about a host that is gone.
+    pub fn moved(self, place: impl Fn(usize) -> Option<usize>) -> Option<Self> {
+        Some(match self {
+            UpdateWindow::Confirm { target, text } => UpdateWindow::Confirm {
+                target: match target {
+                    Target::Host(index) => Target::Host(place(index)?),
+                    Target::Hosts(indexes) => {
+                        Target::Hosts(indexes.into_iter().map(place).collect::<Option<_>>()?)
+                    }
+                    local @ Target::Local { .. } => local,
+                },
+                text,
+            },
+            // Already running: a host that is gone has nothing to reconnect.
+            UpdateWindow::Running { target, name, job } => UpdateWindow::Running {
+                target: match target {
+                    Target::Host(index) => Target::Host(place(index).unwrap_or(usize::MAX)),
+                    other => other,
+                },
+                name,
+                job,
+            },
+            UpdateWindow::Many { mut jobs } => {
+                for job in &mut jobs {
+                    job.index = place(job.index).unwrap_or(usize::MAX);
+                }
+                UpdateWindow::Many { jobs }
+            }
+            done @ UpdateWindow::Done { .. } => done,
+        })
+    }
+
     /// Draws the window in the middle of `area`.
     pub fn draw(&self, frame: &mut Frame, area: Rect) {
         let width = area.width.saturating_sub(4).min(76);

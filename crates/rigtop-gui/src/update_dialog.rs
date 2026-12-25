@@ -123,6 +123,34 @@ impl UpdateDialog {
         self.open_on(Target::Local(version.to_owned()), "this machine");
     }
 
+    /// Follows the hosts to their places in an edited host list: `place`
+    /// gives a host's new index, if it is still there. A question about a
+    /// host that is gone is closed.
+    pub fn hosts_moved(&mut self, place: impl Fn(usize) -> Option<usize>) {
+        let Some((target, _, step)) = &mut self.open else {
+            return;
+        };
+        let asking = matches!(step, Step::Confirm);
+        let mut gone = false;
+        let mut follow = |index: &mut usize| {
+            let new = place(*index);
+            gone |= new.is_none();
+            // A running update has nothing to reconnect then.
+            *index = new.unwrap_or(usize::MAX);
+        };
+        match target {
+            Target::Host(index) => follow(index),
+            Target::Hosts(indexes) => indexes.iter_mut().for_each(&mut follow),
+            Target::Local(_) => {}
+        }
+        if let Step::Many(jobs) = step {
+            jobs.iter_mut().for_each(|job| follow(&mut job.0));
+        }
+        if asking && gone {
+            self.open = None;
+        }
+    }
+
     fn open_on(&mut self, target: Target, name: &str) {
         // A running update keeps its window.
         let running = match &self.open {
@@ -319,5 +347,24 @@ fn outcome(ui: &mut Ui, target: &Target, result: &Result<String, String>) {
         Err(error) => {
             ui.label(RichText::new(format!("Not updated: {error}")).color(BAD));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_follows_its_host_through_an_edited_list() {
+        let mut dialog = UpdateDialog::default();
+        dialog.ask(2, "nas");
+        // The host before it was removed.
+        dialog.hosts_moved(|index| [Some(0), None, Some(1)][index]);
+        assert!(matches!(
+            dialog.open,
+            Some((Target::Host(1), _, Step::Confirm))
+        ));
+        dialog.hosts_moved(|index| (index == 0).then_some(0));
+        assert!(dialog.open.is_none(), "nas is gone");
     }
 }

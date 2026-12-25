@@ -30,6 +30,8 @@ include breaking changes).
 - An update to a release that does not run on the system (glibc older than
   2.35) replaced the working copy before it found out. `install.sh` now tries
   the new program first and changes nothing if it does not start.
+- Editing the list of hosts while rigtop asked whether to update one could
+  make "yes" update another host.
 
 ## [0.39.0] - 2026-12-23
 

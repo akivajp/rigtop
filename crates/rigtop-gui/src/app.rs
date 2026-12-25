@@ -704,6 +704,7 @@ impl RigtopApp {
             View::Host(index) => self.hosts.get(index).map(|h| h.spec.name.clone()),
             View::Overview => None,
         };
+        let names: Vec<String> = self.hosts.iter().map(|h| h.spec.name.clone()).collect();
         let was_multi = self.hosts.len() > 1;
         let mut old = std::mem::take(&mut self.hosts);
         let mut hosts = Vec::with_capacity(specs.len());
@@ -727,6 +728,11 @@ impl RigtopApp {
             thread::spawn(move || drop(stopped));
         }
         self.hosts = hosts;
+        // The update window knows its hosts by index.
+        self.update_dialog.hosts_moved(|index| {
+            let name = names.get(index)?;
+            self.hosts.iter().position(|h| h.spec.name == *name)
+        });
         // Like at startup, the overview opens once there are several hosts
         // and needs at least two; otherwise stay on the same host if it is
         // still there.
