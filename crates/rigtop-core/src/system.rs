@@ -1,17 +1,20 @@
 //! Portable statistics via the `sysinfo` crate: CPU load, memory, processes,
-//! network traffic and filesystem capacity.
+//! network traffic.
 //!
-//! Platform-specific extras (sensors, RAID, per-device I/O) live in
-//! [`crate::linux`] and are merged by [`crate::source::LocalSource`]. On other
-//! platforms this module also provides per-volume I/O and the temperatures
-//! `sysinfo` can see.
+//! Platform-specific extras (sensors, RAID, per-device I/O, filesystem
+//! capacity) live in [`crate::linux`] and are merged by
+//! [`crate::source::LocalSource`]. On other platforms this module also
+//! provides the capacity and I/O of volumes and the temperatures `sysinfo`
+//! can see.
 
 use std::collections::HashMap;
 
 use sysinfo::{
-    CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, ProcessRefreshKind,
-    ProcessesToUpdate, System, ThreadKind, UpdateKind, Users,
+    CpuRefreshKind, MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate, System,
+    ThreadKind, UpdateKind, Users,
 };
+#[cfg(not(target_os = "linux"))]
+use sysinfo::{DiskRefreshKind, Disks};
 
 use crate::snapshot::{
     CpuStats, FilesystemUsage, HostInfo, MemoryStats, NetworkStats, ProcessInfo,
@@ -19,15 +22,10 @@ use crate::snapshot::{
 #[cfg(not(target_os = "linux"))]
 use crate::snapshot::{DiskIo, SensorChip, Temperature};
 
-/// What to refresh for disks: capacity everywhere; per-volume I/O counters
-/// only where `/proc/diskstats` (per physical device) is not available.
+/// What to refresh for disks: capacity and per-volume I/O counters.
+#[cfg(not(target_os = "linux"))]
 fn disk_refresh_kind() -> DiskRefreshKind {
-    let kind = DiskRefreshKind::nothing().with_storage();
-    if cfg!(target_os = "linux") {
-        kind
-    } else {
-        kind.with_io_usage()
-    }
+    DiskRefreshKind::nothing().with_storage().with_io_usage()
 }
 
 /// Filesystem types that are never interesting in a disk panel.
@@ -45,11 +43,61 @@ const PSEUDO_FILESYSTEMS: &[&str] = &[
     "fuse.snapfuse",
 ];
 
+/// Whether `fs_type` is never interesting in a disk panel.
+pub(crate) fn is_pseudo_filesystem(fs_type: &str) -> bool {
+    PSEUDO_FILESYSTEMS.contains(&fs_type)
+}
+
+/// One mounted volume and its capacity.
+pub(crate) struct Volume {
+    pub device: String,
+    pub fs_type: String,
+    pub mount_point: String,
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+}
+
+/// Merges volumes by source device, so that btrfs subvolumes and bind
+/// mounts appear once.
+pub(crate) fn merge_volumes(volumes: impl IntoIterator<Item = Volume>) -> Vec<FilesystemUsage> {
+    let mut by_device: HashMap<String, FilesystemUsage> = HashMap::new();
+    for volume in volumes {
+        // On Unix the name is the source device, which merges btrfs
+        // subvolumes and bind mounts. On Windows it is the volume label,
+        // often empty or shared, so each drive letter stands alone.
+        let key = if cfg!(windows) || volume.device.is_empty() {
+            volume.mount_point.clone()
+        } else {
+            volume.device.clone()
+        };
+        let entry = by_device.entry(key).or_insert_with(|| FilesystemUsage {
+            device: volume.device,
+            fs_type: volume.fs_type,
+            mount_points: Vec::new(),
+            total_bytes: volume.total_bytes,
+            available_bytes: volume.available_bytes,
+            full_in_secs: None,
+        });
+        entry.mount_points.push(volume.mount_point);
+    }
+    let mut filesystems: Vec<FilesystemUsage> = by_device.into_values().collect();
+    for fs in &mut filesystems {
+        fs.mount_points.sort_by_key(|m| (m.len(), m.clone()));
+    }
+    // Order by the most prominent mount point ("/" first).
+    filesystems.sort_by(|a, b| {
+        let key = |f: &FilesystemUsage| f.mount_points.first().cloned().unwrap_or_default();
+        (key(a).len(), key(a)).cmp(&(key(b).len(), key(b)))
+    });
+    filesystems
+}
+
 /// Wraps the `sysinfo` handles that must persist between refreshes
 /// (CPU usage and rates are computed from differences).
 pub struct SystemCollector {
     system: System,
     networks: Networks,
+    #[cfg(not(target_os = "linux"))]
     disks: Disks,
     users: Users,
     /// Temperature sensors, where hwmon is not available.
@@ -63,6 +111,7 @@ impl SystemCollector {
         let mut collector = Self {
             system: System::new(),
             networks: Networks::new_with_refreshed_list(),
+            #[cfg(not(target_os = "linux"))]
             disks: Disks::new_with_refreshed_list_specifics(disk_refresh_kind()),
             users: Users::new_with_refreshed_list(),
             #[cfg(not(target_os = "linux"))]
@@ -94,6 +143,7 @@ impl SystemCollector {
                 .with_cmd(UpdateKind::OnlyIfNotSet),
         );
         self.networks.refresh(true);
+        #[cfg(not(target_os = "linux"))]
         self.disks.refresh_specifics(true, disk_refresh_kind());
     }
 
@@ -182,45 +232,24 @@ impl SystemCollector {
         networks
     }
 
-    /// Mounted filesystems, merged by source device so that btrfs subvolumes
-    /// and bind mounts appear once.
+    /// Mounted filesystems, merged by source device (Linux:
+    /// `linux::space`).
+    #[cfg(not(target_os = "linux"))]
     pub fn filesystems(&self) -> Vec<FilesystemUsage> {
-        let mut by_device: HashMap<String, FilesystemUsage> = HashMap::new();
-        for disk in self.disks.list() {
+        let volumes = self.disks.list().iter().filter_map(|disk| {
             let fs_type = disk.file_system().to_string_lossy().into_owned();
-            if PSEUDO_FILESYSTEMS.contains(&fs_type.as_str()) || disk.total_space() == 0 {
-                continue;
+            if is_pseudo_filesystem(&fs_type) || disk.total_space() == 0 {
+                return None;
             }
-            let device = disk.name().to_string_lossy().into_owned();
-            let mount_point = disk.mount_point().to_string_lossy().into_owned();
-            // On Unix the name is the source device, which merges btrfs
-            // subvolumes and bind mounts. On Windows it is the volume label,
-            // often empty or shared, so each drive letter stands alone.
-            let key = if cfg!(windows) || device.is_empty() {
-                mount_point.clone()
-            } else {
-                device.clone()
-            };
-            let entry = by_device.entry(key).or_insert_with(|| FilesystemUsage {
-                device,
+            Some(Volume {
+                device: disk.name().to_string_lossy().into_owned(),
                 fs_type,
-                mount_points: Vec::new(),
+                mount_point: disk.mount_point().to_string_lossy().into_owned(),
                 total_bytes: disk.total_space(),
                 available_bytes: disk.available_space(),
-                full_in_secs: None,
-            });
-            entry.mount_points.push(mount_point);
-        }
-        let mut filesystems: Vec<FilesystemUsage> = by_device.into_values().collect();
-        for fs in &mut filesystems {
-            fs.mount_points.sort_by_key(|m| (m.len(), m.clone()));
-        }
-        // Order by the most prominent mount point ("/" first).
-        filesystems.sort_by(|a, b| {
-            let key = |f: &FilesystemUsage| f.mount_points.first().cloned().unwrap_or_default();
-            (key(a).len(), key(a)).cmp(&(key(b).len(), key(b)))
+            })
         });
-        filesystems
+        merge_volumes(volumes)
     }
 
     /// I/O rates per mounted volume, for platforms without per-device

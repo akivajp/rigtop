@@ -26,6 +26,7 @@ pub mod pressure;
 pub mod procstat;
 pub mod rapl;
 pub mod reboot;
+pub mod space;
 pub mod systemd;
 pub mod zfs;
 pub mod zpool;

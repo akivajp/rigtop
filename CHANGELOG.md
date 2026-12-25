@@ -48,6 +48,9 @@ include breaking changes).
 - `zpool`, which hangs while a pool is suspended, no longer stops every other
   reading of that host; nor do `systemctl` and `iw` when systemd or a Wi-Fi
   driver does not answer.
+- Linux: a mount that does not answer (sshfs or rclone after the connection
+  broke) no longer stops every reading of that host, or rigtop from starting.
+  It keeps its last numbers.
 
 ## [0.39.0] - 2026-12-23
 

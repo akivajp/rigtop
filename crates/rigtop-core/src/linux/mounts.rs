@@ -5,7 +5,7 @@ use std::fs;
 use super::SysRoots;
 
 /// One line of the mount table.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MountEntry {
     /// Source device (e.g. `/dev/nvme1n1p1`).
     pub device: String,

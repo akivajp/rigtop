@@ -163,6 +163,8 @@ pub struct LocalSource {
     #[cfg(target_os = "linux")]
     diskstats: DiskStatsMeter,
     #[cfg(target_os = "linux")]
+    space: linux::space::SpaceReader,
+    #[cfg(target_os = "linux")]
     net_links: NetLinkReader,
     #[cfg(target_os = "linux")]
     failed_units: linux::systemd::FailedUnitsReader,
@@ -225,6 +227,8 @@ impl LocalSource {
             #[cfg(target_os = "linux")]
             diskstats: DiskStatsMeter::new(),
             #[cfg(target_os = "linux")]
+            space: linux::space::SpaceReader::new(),
+            #[cfg(target_os = "linux")]
             net_links: NetLinkReader::new(),
             #[cfg(target_os = "linux")]
             failed_units: linux::systemd::FailedUnitsReader::new(),
@@ -283,7 +287,6 @@ impl LocalSource {
             cpu: self.system.cpu(),
             memory: self.system.memory(),
             networks: self.system.networks(elapsed),
-            filesystems: self.system.filesystems(),
             process_count: processes.len(),
             processes,
             watched_pids: self.watched_pids.clone(),
@@ -317,9 +320,11 @@ impl LocalSource {
     }
 
     /// Adds what `sysinfo` offers beyond the basics on non-Linux platforms:
-    /// per-volume I/O, temperatures and (on Windows) link speeds.
+    /// the capacity and I/O of volumes, temperatures and (on Windows) link
+    /// speeds.
     #[cfg(not(target_os = "linux"))]
     fn collect_portable(&mut self, snapshot: &mut Snapshot, elapsed: Option<f64>) {
+        snapshot.filesystems = self.system.filesystems();
         snapshot.disks = self.system.volume_io(elapsed);
         let (chips, cpu_temperatures) = self.system.components();
         snapshot.sensors = chips;
@@ -398,6 +403,7 @@ impl LocalSource {
         snapshot.disks = disks;
 
         let mounts = linux::mounts::read_mounts(&self.roots);
+        snapshot.filesystems = self.space.read(&mounts);
         snapshot.raid.btrfs = linux::btrfs::read_filesystems(&self.roots, &mounts);
         for fs in &mut snapshot.raid.btrfs {
             fs.scrub = linux::btrfs::read_scrub(&self.scrub_dirs, &fs.fsid);
