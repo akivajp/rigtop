@@ -34,6 +34,8 @@ use crate::config::{BuiltinWidget, WidgetConfig};
 
 /// Upper bound for a command's output.
 const MAX_OUTPUT: usize = 256 * 1024;
+/// The longest interval and timeout: a year, short enough to add to a clock.
+const MAX_SECS: u64 = 365 * 86_400;
 /// How long to wait for the rest of the output of a command that ended.
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 /// How often a sleeping runner checks whether it should stop.
@@ -184,12 +186,12 @@ where
             let source = match (&config.builtin, &config.command) {
                 (Some(BuiltinWidget::Clock), None) => WidgetSource::Clock,
                 (None, Some(command)) => {
-                    let interval = Duration::from_secs(config.interval_secs.max(1));
+                    let interval = Duration::from_secs(config.interval_secs.clamp(1, MAX_SECS));
                     WidgetSource::Command {
                         runner: CommandRunner::spawn(
                             command.clone(),
                             interval,
-                            Duration::from_secs(config.timeout_secs.max(1)),
+                            Duration::from_secs(config.timeout_secs.clamp(1, MAX_SECS)),
                             notify.clone(),
                         ),
                         interval,
@@ -458,6 +460,28 @@ mod tests {
         let output = run_command("sleep 8 & echo started", Duration::from_secs(1));
         assert_eq!(output.unwrap().trim(), "started");
         assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_endless_interval_runs_the_command_once() {
+        let config = WidgetConfig {
+            command: Some("echo hi".to_owned()),
+            interval_secs: u64::MAX,
+            timeout_secs: u64::MAX,
+            ..Default::default()
+        };
+        let (sent, updated) = mpsc::channel();
+        let widgets = start_widgets(&[config], move || {
+            let _ = sent.send(());
+        });
+        updated.recv_timeout(Duration::from_secs(5)).unwrap();
+        let WidgetSource::Command { runner, .. } = &widgets[0].source else {
+            panic!("a command");
+        };
+        let state = runner.state();
+        assert_eq!(state.error, None);
+        assert!(!widgets[0].is_stale(&state));
     }
 
     #[cfg(unix)]

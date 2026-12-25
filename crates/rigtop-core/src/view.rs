@@ -775,7 +775,7 @@ impl ExitWatch {
             pid: process.pid,
             name: process.name.clone(),
             label: label.map(str::to_owned),
-            started_ms: now_ms.saturating_sub(process.run_time_secs * 1000),
+            started_ms: now_ms.saturating_sub(process.run_time_secs.saturating_mul(1000)),
         });
         true
     }
@@ -881,7 +881,11 @@ pub fn process_details(
     if let Some(nice) = process.nice {
         rows.push(("Nice", nice.to_string()));
     }
-    let started = now - Duration::from_secs(process.run_time_secs);
+    // A broken value from another host's agent must not take the viewer down.
+    let started = now
+        .checked_sub(Duration::from_secs(process.run_time_secs))
+        .filter(|started| *started > SystemTime::UNIX_EPOCH)
+        .unwrap_or(SystemTime::UNIX_EPOCH);
     rows.push(("Running", since_note(started, now)));
     rows.push(("CPU", format!("{:.1}%", process.cpu_percent)));
     rows.push(("Memory", format::bytes(process.memory_bytes)));
@@ -2165,6 +2169,9 @@ mod tests {
         let shell = process_details(&snapshot, 20, now).unwrap();
         assert!(shell.contains(&("Children", "1".to_owned())));
         assert!(process_details(&snapshot, 99, now).is_none());
+        // A run time that cannot be is shown as something, not a panic.
+        snapshot.processes[2].run_time_secs = u64::MAX;
+        assert!(process_details(&snapshot, 30, now).is_some());
     }
 
     #[test]

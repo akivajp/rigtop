@@ -144,7 +144,7 @@ fn draw_screen(
     .into_iter()
     .any(shown);
     let left_width = match (left_shown, shown(OverviewSection::Processes)) {
-        (true, true) => (area.width * 45 / 100).max(44).min(area.width),
+        (true, true) => percent(area.width, 45).max(44).min(area.width),
         (true, false) => area.width,
         (false, _) => 0,
     };
@@ -611,6 +611,11 @@ impl CpuLayout {
     }
 }
 
+/// `share` percent of `width`, however wide the terminal is.
+fn percent(width: u16, share: u32) -> u16 {
+    (u32::from(width) * share / 100) as u16
+}
+
 /// Chooses the richest CPU box style whose core grid fits in
 /// [`CPU_BOX_MAX_PERCENT`] of the height (graph + meters, then meters only,
 /// then compact cells, then a bar per core), and grows it towards [`CPU_BOX_SHARE_PERCENT`] on
@@ -723,7 +728,7 @@ fn draw_cpu(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect, layou
     frame.render_widget(block, area);
 
     let graph_width = if layout.graph {
-        inner.width * 40 / 100
+        percent(inner.width, 40)
     } else {
         0
     };

@@ -32,6 +32,9 @@ include breaking changes).
   the new program first and changes nothing if it does not start.
 - Editing the list of hosts while rigtop asked whether to update one could
   make "yes" update another host.
+- The process details no longer crash on an impossible run time sent by a
+  remote host, and a widget with a huge `interval_secs` (to run it only once)
+  shows its output.
 
 ## [0.39.0] - 2026-12-23
 
