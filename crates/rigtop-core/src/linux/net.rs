@@ -12,6 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use super::lookup::{LOOKUP_WAIT, Lookup};
 use super::{SysRoots, read_i64, read_trimmed, read_u64};
 use crate::snapshot::{NetworkStats, WirelessLink};
 
@@ -22,11 +23,20 @@ const ERROR_WINDOW: Duration = Duration::from_secs(3600);
 /// How often an error count is kept for later comparison.
 const ERROR_SAMPLE_EVERY: Duration = Duration::from_secs(60);
 
+/// The Wi-Fi link of one interface, cached between queries.
+#[derive(Debug, Default)]
+struct Wireless {
+    /// When it was last known and what it was.
+    last: Option<(Instant, Option<WirelessLink>)>,
+    /// `iw` waits for a driver that is stuck.
+    lookup: Lookup<Option<WirelessLink>>,
+}
+
 /// Adds link information to network statistics, caching Wi-Fi queries.
 #[derive(Debug, Default)]
 pub struct NetLinkReader {
-    /// Last Wi-Fi query per interface: when it ran and what it returned.
-    wireless: HashMap<String, (Instant, Option<WirelessLink>)>,
+    /// Wi-Fi queries per interface.
+    wireless: HashMap<String, Wireless>,
     /// Error totals per interface, about one a minute over the last hour,
     /// oldest first.
     errors: HashMap<String, VecDeque<(Instant, u64)>>,
@@ -96,20 +106,28 @@ impl NetLinkReader {
     }
 
     fn wireless_link(&mut self, name: &str, now: Instant) -> Option<WirelessLink> {
-        if let Some((at, link)) = self.wireless.get(name)
-            && now.saturating_duration_since(*at) < WIRELESS_REFRESH
-        {
-            return link.clone();
+        let Wireless { last, lookup } = self.wireless.entry(name.to_owned()).or_default();
+        let fresh = last
+            .as_ref()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) < WIRELESS_REFRESH);
+        if !fresh {
+            let name = name.to_owned();
+            if let Some(link) = lookup.run(LOOKUP_WAIT, move || iw_link(&name)) {
+                *last = Some((now, link));
+            }
         }
-        let link = Command::new("iw")
-            .args(["dev", name, "link"])
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .and_then(|out| parse_iw_link(&String::from_utf8_lossy(&out.stdout)));
-        self.wireless.insert(name.to_owned(), (now, link.clone()));
-        link
+        last.as_ref().and_then(|(_, link)| link.clone())
     }
+}
+
+/// Asks `iw` for the link of the interface `name`; `None` when not connected.
+fn iw_link(name: &str) -> Option<WirelessLink> {
+    Command::new("iw")
+        .args(["dev", name, "link"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| parse_iw_link(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// Parses `iw dev <iface> link` output. Returns `None` when not connected.

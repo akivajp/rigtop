@@ -46,7 +46,8 @@ include breaking changes).
   configuration by emptying the file first. Edits are read once the file has
   stopped changing.
 - `zpool`, which hangs while a pool is suspended, no longer stops every other
-  reading of that host.
+  reading of that host; nor do `systemctl` and `iw` when systemd or a Wi-Fi
+  driver does not answer.
 
 ## [0.39.0] - 2026-12-23
 

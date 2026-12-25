@@ -15,6 +15,7 @@ pub mod diskstats;
 pub mod drm;
 pub mod drm_clients;
 pub mod hwmon;
+mod lookup;
 pub mod mdstat;
 pub mod meminfo;
 pub mod mounts;

@@ -9,18 +9,13 @@
 
 use std::collections::HashMap;
 use std::process::Command;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
-use std::thread;
 use std::time::{Duration, Instant};
 
+use super::lookup::{LOOKUP_WAIT, Lookup};
 use crate::snapshot::{ZfsDevice, ZfsPool};
 
 /// How often `zpool` is run again.
 const ZPOOL_REFRESH: Duration = Duration::from_secs(30);
-
-/// How long a sample waits for `zpool`. It never returns while a pool is
-/// suspended, which must not stop everything else.
-const ZPOOL_WAIT: Duration = Duration::from_secs(2);
 
 /// What `zpool status` tells about one pool.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -42,9 +37,9 @@ struct Found {
 #[derive(Debug)]
 pub struct ZpoolReader {
     last: Option<(Instant, Found)>,
-    /// A run that took longer than [`ZPOOL_WAIT`]; no other starts until it
-    /// ends.
-    pending: Option<Receiver<Found>>,
+    /// `zpool` never returns while a pool is suspended, which must not stop
+    /// everything else.
+    lookup: Lookup<Found>,
     /// Runs `zpool` (replaced in tests).
     find: fn() -> Found,
     wait: Duration,
@@ -54,9 +49,9 @@ impl Default for ZpoolReader {
     fn default() -> Self {
         Self {
             last: None,
-            pending: None,
+            lookup: Lookup::default(),
             find,
-            wait: ZPOOL_WAIT,
+            wait: LOOKUP_WAIT,
         }
     }
 }
@@ -76,7 +71,7 @@ impl ZpoolReader {
             .last
             .as_ref()
             .is_some_and(|(at, _)| now.saturating_duration_since(*at) < ZPOOL_REFRESH);
-        if !fresh && let Some(found) = self.refresh() {
+        if !fresh && let Some(found) = self.lookup.run(self.wait, self.find) {
             self.last = Some((now, found));
         }
         let Some((_, found)) = &self.last else {
@@ -93,30 +88,6 @@ impl ZpoolReader {
                 pool.allocated_bytes = Some(allocated);
             }
         }
-    }
-
-    /// Runs `zpool` on a thread and waits a little for it; `None` while it
-    /// is still running (the details known before stay in use).
-    fn refresh(&mut self) -> Option<Found> {
-        let result = match &self.pending {
-            Some(running) => match running.try_recv() {
-                Ok(found) => Ok(found),
-                Err(TryRecvError::Empty) => Err(RecvTimeoutError::Timeout),
-                Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
-            },
-            None => {
-                let (tx, rx) = mpsc::channel();
-                let find = self.find;
-                thread::spawn(move || {
-                    let _ = tx.send(find());
-                });
-                self.pending.insert(rx).recv_timeout(self.wait)
-            }
-        };
-        if !matches!(result, Err(RecvTimeoutError::Timeout)) {
-            self.pending = None;
-        }
-        result.ok()
     }
 }
 
@@ -264,6 +235,8 @@ pub(crate) fn parse_list(text: &str) -> HashMap<String, (u64, u64)> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
 
     fn one(text: &str, pool: &str) -> PoolStatus {

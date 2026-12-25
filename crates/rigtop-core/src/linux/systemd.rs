@@ -6,6 +6,8 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use super::lookup::{LOOKUP_WAIT, Lookup};
+
 /// How often the failed units are looked up again.
 const FAILED_UNITS_REFRESH: Duration = Duration::from_secs(30);
 
@@ -13,6 +15,8 @@ const FAILED_UNITS_REFRESH: Duration = Duration::from_secs(30);
 #[derive(Debug, Default)]
 pub struct FailedUnitsReader {
     last: Option<(Instant, Vec<String>)>,
+    /// `systemctl` waits long for a systemd that does not answer.
+    lookup: Lookup<Vec<String>>,
 }
 
 impl FailedUnitsReader {
@@ -23,27 +27,35 @@ impl FailedUnitsReader {
 
     /// The failed units (e.g. `"nginx.service"`); empty without systemd.
     pub fn read(&mut self, now: Instant) -> Vec<String> {
-        if let Some((at, units)) = &self.last
-            && now.saturating_duration_since(*at) < FAILED_UNITS_REFRESH
-        {
-            return units.clone();
+        let fresh = self
+            .last
+            .as_ref()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) < FAILED_UNITS_REFRESH);
+        if !fresh && let Some(units) = self.lookup.run(LOOKUP_WAIT, find) {
+            self.last = Some((now, units));
         }
-        let units = Command::new("systemctl")
-            .args([
-                "list-units",
-                "--state=failed",
-                "--plain",
-                "--no-legend",
-                "--no-pager",
-            ])
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .map(|out| parse(&String::from_utf8_lossy(&out.stdout)))
-            .unwrap_or_default();
-        self.last = Some((now, units.clone()));
-        units
+        self.last
+            .as_ref()
+            .map(|(_, units)| units.clone())
+            .unwrap_or_default()
     }
+}
+
+/// Asks `systemctl` for the failed units.
+fn find() -> Vec<String> {
+    Command::new("systemctl")
+        .args([
+            "list-units",
+            "--state=failed",
+            "--plain",
+            "--no-legend",
+            "--no-pager",
+        ])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| parse(&String::from_utf8_lossy(&out.stdout)))
+        .unwrap_or_default()
 }
 
 /// Unit names from `systemctl list-units --plain --no-legend` output: the
