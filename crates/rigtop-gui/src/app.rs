@@ -1358,7 +1358,9 @@ impl RigtopApp {
         }
         // Repaint at the next full second so the clock ticks; new data
         // triggers repaints through the workers' notifications.
-        let subsec = chrono::Local::now().timestamp_subsec_millis() as u64;
+        let subsec = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |now| u64::from(now.subsec_millis()));
         ui.ctx()
             .request_repaint_after(Duration::from_millis(1000 - subsec.min(999)));
     }

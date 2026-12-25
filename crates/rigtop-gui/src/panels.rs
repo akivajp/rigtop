@@ -112,7 +112,7 @@ pub fn title_extras(ui: &mut Ui, pane: Pane, state: &mut GuiState) {
             let half = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * 4.0 + 6.0;
             let rect = ui.max_rect();
             if rect.center().x - half > title_end && rect.center().x + half < controls_start {
-                let clock = chrono::Local::now().format("%H:%M:%S").to_string();
+                let clock = jiff::ZonedDateTime::now().strftime("%H:%M:%S").to_string();
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,

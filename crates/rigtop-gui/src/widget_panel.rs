@@ -53,14 +53,14 @@ fn widget_frame(ui: &mut Ui, widget: &Widget) {
 
 /// The time in large digits, the date under it.
 fn clock(ui: &mut Ui) {
-    let now = chrono::Local::now();
+    let now = jiff::ZonedDateTime::now();
     ui.vertical_centered(|ui| {
         ui.label(
-            RichText::new(now.format("%H:%M:%S").to_string())
+            RichText::new(now.strftime("%H:%M:%S").to_string())
                 .font(FontId::monospace(36.0))
                 .color(TEXT),
         );
-        ui.label(RichText::new(now.format("%Y-%m-%d %a").to_string()).color(DIM));
+        ui.label(RichText::new(now.strftime("%Y-%m-%d %a").to_string()).color(DIM));
     });
 }
 

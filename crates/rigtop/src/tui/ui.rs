@@ -668,7 +668,9 @@ fn draw_cpu(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect, layou
     let cpu = &snapshot.cpu;
     let host = &snapshot.host;
     // Local wall-clock time of the machine running the UI, like btop's clock.
-    let clock = chrono::Local::now().format(" %H:%M:%S ").to_string();
+    let clock = jiff::ZonedDateTime::now()
+        .strftime(" %H:%M:%S ")
+        .to_string();
     let mut block = panel("cpu", CPU_TITLE);
     if app.graph_span != GraphSpan::Fit {
         block = block.title_top(Line::from(dim(format!(

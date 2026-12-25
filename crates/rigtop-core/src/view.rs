@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Local};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{AlertsConfig, IntegratedGpu, OverviewProcessColumn};
@@ -701,18 +701,30 @@ impl AlertLog {
     }
 }
 
+/// `time` in the local time zone. A time no calendar can show (from a damaged
+/// file or another host) becomes the last one it can.
+fn local(time: SystemTime) -> ZonedDateTime {
+    Timestamp::try_from(time)
+        .unwrap_or(Timestamp::MAX)
+        .to_zoned_datetime(TimeZone::system())
+}
+
+/// Calendar days from `from` to `to`, whatever the time of day.
+fn days_between(from: &ZonedDateTime, to: &ZonedDateTime) -> i64 {
+    from.date().duration_until(to.date()).as_hours() / 24
+}
+
 /// When an [`AlertEvent`] happened, as short as is clear: "14:03:12"
 /// today, "Tue 14:03" this week, "Oct 21 14:03" before.
 pub fn event_time(at_ms: u64, now: SystemTime) -> String {
-    let at: DateTime<Local> = (SystemTime::UNIX_EPOCH + Duration::from_millis(at_ms)).into();
-    let today: DateTime<Local> = now.into();
-    let days = (today.date_naive() - at.date_naive()).num_days();
+    let at = local(SystemTime::UNIX_EPOCH + Duration::from_millis(at_ms));
+    let days = days_between(&at, &local(now));
     if days == 0 {
-        at.format("%H:%M:%S").to_string()
+        at.strftime("%H:%M:%S").to_string()
     } else if (1..6).contains(&days) {
-        at.format("%a %H:%M").to_string()
+        at.strftime("%a %H:%M").to_string()
     } else {
-        at.format("%b %d %H:%M").to_string()
+        at.strftime("%b %d %H:%M").to_string()
     }
 }
 
@@ -1141,14 +1153,13 @@ pub fn since_note(since: SystemTime, now: SystemTime) -> String {
         3_600..86_400 => format!("{}h{:02}m", secs / 3_600, secs % 3_600 / 60),
         _ => format!("{}d{:02}h", secs / 86_400, secs % 86_400 / 3_600),
     };
-    let at: DateTime<Local> = since.into();
-    let today: DateTime<Local> = now.into();
-    let clock = if at.date_naive() == today.date_naive() {
-        at.format("%H:%M")
+    let at = local(since);
+    let clock = if at.date() == local(now).date() {
+        at.strftime("%H:%M")
     } else if secs < 6 * 86_400 {
-        at.format("%a %H:%M")
+        at.strftime("%a %H:%M")
     } else {
-        at.format("%b %d %H:%M")
+        at.strftime("%b %d %H:%M")
     };
     format!("{span} (since {clock})")
 }
@@ -2639,6 +2650,8 @@ mod tests {
         let week_ago = now - Duration::from_secs(10 * 86_400);
         assert!(event_time(ms(week_ago), now).contains(' '));
         assert_ne!(event_time(ms(week_ago), now).len(), 8);
+        // A damaged log must not stop the program.
+        assert!(!event_time(u64::MAX, now).is_empty());
     }
 
     #[test]

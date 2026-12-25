@@ -51,6 +51,12 @@ include breaking changes).
 - Linux: a mount that does not answer (sshfs or rclone after the connection
   broke) no longer stops every reading of that host, or rigtop from starting.
   It keeps its last numbers.
+- A damaged time in the alert history no longer stops the program.
+
+### Changed
+
+- Local times come from the `jiff` crate, as `chrono` is no longer maintained
+  (RUSTSEC-2026-0543). They look the same.
 
 ## [0.39.0] - 2026-12-23
 

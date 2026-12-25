@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, bail};
-use chrono::Local;
+use jiff::ZonedDateTime;
 use rigtop_core::config::{ConfigWatcher, NotifyLevel, WatchConfig};
 use rigtop_core::hosts::HostSpec;
 use rigtop_core::snapshot::Snapshot;
@@ -470,7 +470,10 @@ pub fn test_alert(config: &Config) -> Result<()> {
 
 /// Prints `text` after the local date and time.
 fn print_line(text: &str) {
-    println!("{} {text}", Local::now().format("%Y-%m-%d %H:%M:%S"));
+    println!(
+        "{} {text}",
+        ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S")
+    );
 }
 
 /// Milliseconds since the Unix epoch.

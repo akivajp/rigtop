@@ -128,9 +128,9 @@ fn level_color(level: Level) -> Option<Color> {
 /// "HH:MM:SS" in 3x5 block digits, the date under it; plain text when the
 /// column is too narrow for the digits.
 fn clock_lines(width: usize) -> Vec<Line<'static>> {
-    let now = chrono::Local::now();
-    let time = now.format("%H:%M:%S").to_string();
-    let date = now.format("%Y-%m-%d %a").to_string();
+    let now = jiff::ZonedDateTime::now();
+    let time = now.strftime("%H:%M:%S").to_string();
+    let date = now.strftime("%Y-%m-%d %a").to_string();
     let center = |text: String| {
         let pad = width.saturating_sub(text.chars().count()) / 2;
         Line::from(format!("{}{text}", " ".repeat(pad)))
