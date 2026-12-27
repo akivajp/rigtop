@@ -481,6 +481,9 @@ offline_after = "3m"   # この時間つながらないホストを critical の
 timeout = "30s"        # これより長くかかった実行は止める
 processes = []         # 終わったら知らせるプログラム。例: ["train.py"]
 
+[appearance]
+palette = "default"  # "colorblind" にすると、状態やメーターの色を緑・黄・赤から青・黄・赤に変える（色覚の違いに配慮した配色）
+
 [tui]
 # ホストの画面で表示しない欄（`v` でも切り替えられる）
 hidden_panels = []   # 例: ["gpu", "network"]

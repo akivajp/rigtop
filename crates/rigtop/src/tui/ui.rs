@@ -40,7 +40,7 @@ pub(super) const DIM: Color = Color::Rgb(125, 125, 140);
 /// Unfilled part of meters.
 pub(super) const METER_EMPTY: Color = Color::Rgb(55, 55, 65);
 /// Meters of memory that is free or can be freed.
-const SPARE: Color = Color::Rgb(80, 145, 175);
+pub(super) const SPARE: Color = Color::Rgb(80, 145, 175);
 /// Title colors per box.
 pub(super) const CPU_TITLE: Color = Color::Rgb(120, 210, 120);
 pub(super) const MEM_TITLE: Color = Color::Rgb(230, 200, 90);

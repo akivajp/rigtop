@@ -196,6 +196,8 @@ pub struct Config {
     pub ups: UpsConfig,
     /// The multi-host overview.
     pub overview: OverviewConfig,
+    /// Colors, of both front-ends.
+    pub appearance: AppearanceConfig,
     /// The terminal UI.
     pub tui: TuiConfig,
     /// GPU panels and overview cards.
@@ -353,6 +355,26 @@ impl Default for ProcessView {
             groups: false,
         }
     }
+}
+
+/// How the terminal UI and the GUI look.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AppearanceConfig {
+    /// The colors of states, meters and graphs.
+    pub palette: Palette,
+}
+
+/// Colors that tell good from bad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Palette {
+    /// Green, yellow, red.
+    #[default]
+    Default,
+    /// Blue, yellow, pinkish red: apart for every kind of color blindness
+    /// (see [`crate::palette`]).
+    Colorblind,
 }
 
 /// The colors the terminal UI uses.

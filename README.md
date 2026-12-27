@@ -469,6 +469,9 @@ offline_after = "3m"   # a host unreachable this long is a critical alert ("0s" 
 timeout = "30s"        # a run taking longer is stopped
 processes = []         # programs to announce the exit of, e.g. ["train.py"]
 
+[appearance]
+palette = "default"  # or "colorblind": states and meters in blue, yellow and red instead of green, yellow and red
+
 [tui]
 # Boxes of the host view not to draw (also toggled with `v`).
 hidden_panels = []   # e.g. ["gpu", "network"]

@@ -1199,6 +1199,10 @@ impl RigtopApp {
             ctx.set_zoom_factor(self.initial_zoom);
             self.styled = true;
         }
+        // Checked every frame: the configuration may have changed.
+        ctx.plugin_or_default::<widgets::ColorblindColors>()
+            .lock()
+            .enabled = self.config.appearance.palette == rigtop_core::config::Palette::Colorblind;
         // Ctrl + mouse wheel (or pinch) zooms the whole UI; egui already
         // handles Ctrl + "+" / "-" / "0" itself.
         let wheel_zoom = ctx.input(|i| i.zoom_delta());
@@ -3152,11 +3156,15 @@ mod tests {
         let names_env =
             std::env::var("RIGTOP_GUI_HOSTS").unwrap_or_else(|_| default_names.to_owned());
         let names: Vec<&str> = names_env.split(',').collect();
-        let config = if demo {
+        let mut config = if demo {
             Config::default()
         } else {
             Config::load_default().unwrap_or_default()
         };
+        // RIGTOP_GUI_COLORBLIND=1 uses the colorblind palette.
+        if std::env::var("RIGTOP_GUI_COLORBLIND").is_ok() {
+            config.appearance.palette = rigtop_core::config::Palette::Colorblind;
+        }
         let mut app = RigtopApp::for_test(config, &names);
         // Kept for the frames of an animation.
         let mut demo_sources = Vec::new();

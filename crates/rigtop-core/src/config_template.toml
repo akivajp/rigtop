@@ -73,6 +73,9 @@
 #timeout = "30s"
 #processes = []                     # programs to announce the exit of, e.g. ["train.py"]
 
+#[appearance]
+#palette = "default"                # or "colorblind": blue, yellow, red instead of green, yellow, red
+
 #[tui]
 #hidden_panels = []                 # e.g. ["gpu", "network"]
 #show_widgets = true

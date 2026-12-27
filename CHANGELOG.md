@@ -21,6 +21,9 @@ include breaking changes).
   port, before its command (vLLM and its workers, SGLang, `llama-server`, Text
   Generation Inference, `mlx_lm.server`); the process details have it as
   "Serves". Read from the command line, so not for Ollama.
+- `[appearance] palette = "colorblind"`: states, meters and graphs run from
+  blue over yellow to a pinkish red instead of from green to red, in the TUI
+  and the GUI.
 
 ## [0.40.0] - 2026-12-27
 

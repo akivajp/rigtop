@@ -22,7 +22,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use rigtop_core::config::ConfigWatcher;
-use rigtop_core::config::{Colors, OverviewSection, UpdatesConfig};
+use rigtop_core::config::{Colors, OverviewSection, Palette, UpdatesConfig};
 use rigtop_core::demo::DemoSource;
 use rigtop_core::hosts::{HostKind, HostSpec};
 use rigtop_core::public_ip::PublicIpLookup;
@@ -494,6 +494,9 @@ fn event_loop(
                         widgets: !widgets.is_empty(),
                     };
                     ui::draw_help(frame, body, context);
+                }
+                if reload.config.appearance.palette == Palette::Colorblind {
+                    palette::to_colorblind_safe(frame.buffer_mut());
                 }
                 if reload.colors() == Colors::Palette256 {
                     palette::to_256(frame.buffer_mut());

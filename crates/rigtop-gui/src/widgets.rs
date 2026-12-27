@@ -31,6 +31,43 @@ pub const BAD: Color32 = Color32::from_rgb(235, 80, 80);
 /// Selected table row.
 pub const SELECTION: Color32 = Color32::from_rgb(45, 55, 80);
 
+/// Exchanges the colors of states and meters in everything drawn, for
+/// `[appearance] palette = "colorblind"`.
+#[derive(Default)]
+pub struct ColorblindColors {
+    pub enabled: bool,
+}
+
+impl egui::Plugin for ColorblindColors {
+    fn debug_name(&self) -> &'static str {
+        "colorblind colors"
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        if self.enabled {
+            for clipped in &mut output.shapes {
+                egui::epaint::shape_transform::adjust_colors(&mut clipped.shape, colorblind_safe);
+            }
+        }
+    }
+}
+
+/// `color` as [`rigtop_core::palette`] has it, with its transparency.
+fn colorblind_safe(color: &mut Color32) {
+    let alpha = color.a();
+    if alpha == 0 {
+        return;
+    }
+    // Transparent colors are stored multiplied by their alpha.
+    let opaque = |c: u8| (c as f32 * 255.0 / alpha as f32).round().min(255.0) as u8;
+    let drawn = [color.r(), color.g(), color.b()].map(opaque);
+    let safe = rigtop_core::palette::colorblind_safe(drawn);
+    if safe != drawn {
+        let [r, g, b] = safe.map(|c| (c as f32 * alpha as f32 / 255.0).round() as u8);
+        *color = Color32::from_rgba_premultiplied(r, g, b, alpha);
+    }
+}
+
 /// Green (low) -> yellow -> red (high), like btop's default gradient.
 pub fn heat_color(ratio: f32) -> Color32 {
     let ratio = ratio.clamp(0.0, 1.0);
@@ -253,6 +290,29 @@ pub fn paint_meter(ui: &Ui, rect: Rect, ratio: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exchanges_the_colors_of_states() {
+        let shown = |mut color: Color32| {
+            colorblind_safe(&mut color);
+            color
+        };
+        // The colors drawn here are the ones rigtop_core::palette looks for.
+        for color in [OK, WARN, BAD, SPARE] {
+            assert_ne!(shown(color), color);
+        }
+        for step in 0..=50 {
+            let color = heat_color(step as f32 / 50.0);
+            assert_ne!(shown(color), color, "{step}");
+            // Also as the see-through fill of graphs.
+            let faint = color.gamma_multiply(0.6);
+            assert_ne!(shown(faint), faint, "{step}");
+            assert_eq!(shown(faint).a(), faint.a());
+        }
+        for color in [TEXT, DIM, CPU_TITLE, MEM_TITLE, Color32::TRANSPARENT] {
+            assert_eq!(shown(color), color);
+        }
+    }
 
     #[test]
     fn graph_samples_sit_on_whole_pixels() {

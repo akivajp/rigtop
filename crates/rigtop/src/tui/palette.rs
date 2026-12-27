@@ -1,5 +1,6 @@
-//! 24-bit colors as the nearest of the 256-color palette, for terminals that
-//! show no others (`[tui] colors = "256"`, `--colors 256`).
+//! Other colors than those drawn: 24-bit ones as the nearest of the 256-color
+//! palette, for terminals that show no others (`[tui] colors = "256"`,
+//! `--colors 256`), and those of `[appearance] palette = "colorblind"`.
 //!
 //! Everything is drawn in 24-bit colors, and the finished frame is converted
 //! in one place, so that drawing code needs to know nothing about it.
@@ -13,6 +14,19 @@ const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 /// are left alone: every terminal theme sets its own.
 const CUBE_START: u8 = 16;
 const GRAY_START: u8 = 232;
+
+/// Exchanges the colors of states and meters in `buffer` (before
+/// [`to_256`], which would hide them).
+pub fn to_colorblind_safe(buffer: &mut Buffer) {
+    for cell in &mut buffer.content {
+        for color in [&mut cell.fg, &mut cell.bg] {
+            if let Color::Rgb(r, g, b) = *color {
+                let [r, g, b] = rigtop_core::palette::colorblind_safe([r, g, b]);
+                *color = Color::Rgb(r, g, b);
+            }
+        }
+    }
+}
 
 /// Replaces the 24-bit colors of `buffer`.
 pub fn to_256(buffer: &mut Buffer) {
@@ -87,6 +101,26 @@ mod tests {
     use super::super::app::App;
     use super::super::{graph, ui};
     use super::*;
+
+    #[test]
+    fn exchanges_the_colors_of_states() {
+        // The colors drawn here are the ones rigtop_core::palette looks for.
+        let drawn = [ui::OK, ui::WARN, ui::BAD, ui::SPARE];
+        let mut buffer = Buffer::empty(ratatui::layout::Rect::new(0, 0, 60, 1));
+        for (i, color) in drawn.into_iter().enumerate() {
+            buffer[(i as u16, 0)].fg = color;
+        }
+        for step in 0..=50u16 {
+            buffer[(9 + step, 0)].bg = graph::heat_color(step as f64 / 50.0);
+        }
+        buffer[(5, 0)].fg = ui::CPU_TITLE;
+        let before = buffer.clone();
+        to_colorblind_safe(&mut buffer);
+        for (i, (old, new)) in before.content.iter().zip(&buffer.content).enumerate() {
+            let drawn = !(4..9).contains(&i);
+            assert_eq!((old.fg, old.bg) != (new.fg, new.bg), drawn, "cell {i}");
+        }
+    }
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;

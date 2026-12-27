@@ -28,6 +28,7 @@ mod lhm;
 pub mod linux;
 pub mod nut;
 pub mod package;
+pub mod palette;
 pub mod public_ip;
 pub mod redact;
 pub mod remote;
