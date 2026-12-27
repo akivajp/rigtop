@@ -100,7 +100,7 @@
 //! command = "~/bin/rates.sh"   # prints text or JSON rows, see `widget`
 //! interval_secs = 60
 //! notify = true          # announce changes of what the command watches...
-//! sound = true           # ...and play a sound
+//! sound = true           # ...and play a sound (or a file: "~/bell.wav")
 //! notify_min_secs = 60   # only after work of at least this long
 //!
 //! ```
@@ -271,9 +271,43 @@ pub struct WidgetConfig {
     /// state that asks for it (see [`crate::widget::WatchItem`]).
     pub notify: bool,
     /// Play a sound then, with or without a notification.
-    pub sound: bool,
+    pub sound: SoundSetting,
     /// Only after the thing was at work for this many seconds.
     pub notify_min_secs: u64,
+}
+
+/// `true` for the system's notification sound, or a file to play instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    untagged,
+    expecting = "expected true, false or the path of a sound file"
+)]
+pub enum SoundSetting {
+    Enabled(bool),
+    File(String),
+}
+
+impl SoundSetting {
+    /// What to play, if anything. A leading `~/` is the home directory.
+    pub fn sound(&self) -> Option<Sound> {
+        match self {
+            Self::Enabled(enabled) => enabled.then_some(Sound::Standard),
+            Self::File(path) if path.is_empty() => None,
+            Self::File(path) => Some(Sound::File(
+                path.strip_prefix("~/")
+                    .and_then(|rest| Some(std::env::home_dir()?.join(rest)))
+                    .unwrap_or_else(|| PathBuf::from(path)),
+            )),
+        }
+    }
+}
+
+/// A sound to play.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sound {
+    /// The one the system uses for notifications.
+    Standard,
+    File(PathBuf),
 }
 
 impl Default for WidgetConfig {
@@ -285,7 +319,7 @@ impl Default for WidgetConfig {
             interval_secs: 5,
             timeout_secs: 10,
             notify: false,
-            sound: false,
+            sound: SoundSetting::Enabled(false),
             notify_min_secs: 0,
         }
     }

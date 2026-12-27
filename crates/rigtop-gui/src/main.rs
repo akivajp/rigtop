@@ -103,7 +103,7 @@ fn run() -> Result<()> {
     .context("failed to load the configuration")?;
 
     if cli.test_notification {
-        notify::send_test();
+        notify::send_test(&config.widgets);
     }
 
     let mut viewport = egui::ViewportBuilder::default()

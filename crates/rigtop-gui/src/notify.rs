@@ -4,10 +4,10 @@
 //! and sounds widgets ask for.
 
 use std::collections::{HashMap, HashSet};
-#[cfg(not(windows))]
+use std::path::Path;
 use std::thread;
 
-use rigtop_core::config::NotifyLevel;
+use rigtop_core::config::{NotifyLevel, Sound, WidgetConfig};
 use rigtop_core::view::{Alert, Severity, alert_key as key};
 use rigtop_core::widget::Announcement;
 
@@ -50,8 +50,9 @@ impl Notifier {
     }
 }
 
-/// The notification and the sound of `--test-notification`.
-pub fn send_test() {
+/// The notification and the sound of `--test-notification`: that of the first
+/// widget with one, else the standard one.
+pub fn send_test(widgets: &[WidgetConfig]) {
     send(
         "rigtop",
         &Alert {
@@ -59,7 +60,8 @@ pub fn send_test() {
             text: "Test notification: alerts will appear like this.".to_owned(),
         },
     );
-    play_sound();
+    let sound = widgets.iter().find_map(|widget| widget.sound.sound());
+    play_sound(sound.unwrap_or(Sound::Standard));
 }
 
 /// Shows an alert of a host.
@@ -83,8 +85,8 @@ pub fn send_release(version: &str) {
 /// Tells what a widget's command noticed, as its configuration asks for.
 /// Several at once make one sound.
 pub fn announce(announcements: Vec<Announcement>) {
-    if announcements.iter().any(|a| a.sound) {
-        play_sound();
+    if let Some(sound) = announcements.iter().find_map(|a| a.sound.clone()) {
+        play_sound(sound);
     }
     for announcement in announcements.into_iter().filter(|a| a.notify) {
         // The sound is a setting of its own.
@@ -116,54 +118,92 @@ fn show(summary: String, body: String, silent: bool) {
     crate::tray::show(summary, body, silent);
 }
 
+/// Plays a sound in the background. A file that is missing or cannot be
+/// played is replaced with the standard sound, so that a mistake in the
+/// configuration does not go unheard.
+fn play_sound(sound: Sound) {
+    thread::spawn(move || {
+        let played = match &sound {
+            Sound::File(path) => play_file(path),
+            Sound::Standard => false,
+        };
+        if !played {
+            play_standard();
+        }
+    });
+}
+
 /// Plays the sound the user chose for notifications, at the volume of the
 /// system's sounds.
 #[cfg(windows)]
-fn play_sound() {
-    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_SYSTEM};
-    // SAFETY: a constant string; Windows plays it in the background.
+fn play_standard() {
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_SYSTEM};
+    // SAFETY: a constant string; returns when the sound is over.
     unsafe {
         PlaySoundW(
             windows_sys::w!("Notification.Default"),
             std::ptr::null_mut(),
-            SND_ALIAS | SND_ASYNC | SND_SYSTEM,
+            SND_ALIAS | SND_SYSTEM,
         );
     }
 }
 
-/// Plays a short sound with the first player that is there and works.
-#[cfg(not(windows))]
-fn play_sound() {
-    use std::process::{Command, Stdio};
+/// Plays a WAV file; Windows plays no other format this way.
+#[cfg(windows)]
+fn play_file(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_NODEFAULT, SND_SYSTEM};
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a zero-terminated string that outlives the call, which returns
+    // when the sound is over.
+    unsafe {
+        PlaySoundW(
+            path.as_ptr(),
+            std::ptr::null_mut(),
+            SND_FILENAME | SND_NODEFAULT | SND_SYSTEM,
+        ) != 0
+    }
+}
 
-    #[cfg(target_os = "macos")]
-    const PLAYERS: &[&[&str]] = &[&["afplay", "/System/Library/Sounds/Glass.aiff"]];
-    // The first one knows the desktop's sound theme.
-    #[cfg(not(target_os = "macos"))]
-    const PLAYERS: &[&[&str]] = &[
-        &["canberra-gtk-play", "-i", "complete"],
-        &[
-            "pw-play",
+#[cfg(target_os = "macos")]
+fn play_standard() {
+    run_player("afplay", &["/System/Library/Sounds/Glass.aiff".as_ref()]);
+}
+
+#[cfg(target_os = "macos")]
+fn play_file(path: &Path) -> bool {
+    run_player("afplay", &[path.as_os_str()])
+}
+
+/// Plays the "complete" sound: the desktop's, or the common one.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn play_standard() {
+    let _ = run_player("canberra-gtk-play", &["-i".as_ref(), "complete".as_ref()])
+        || play_file(Path::new(
             "/usr/share/sounds/freedesktop/stereo/complete.oga",
-        ],
-        &[
-            "paplay",
-            "/usr/share/sounds/freedesktop/stereo/complete.oga",
-        ],
-    ];
-    thread::spawn(|| {
-        for player in PLAYERS {
-            let played = Command::new(player[0])
-                .args(&player[1..])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            if played.is_ok_and(|status| status.success()) {
-                break;
-            }
-        }
-    });
+        ));
+}
+
+/// Plays a file with the first player that is there and knows its format.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn play_file(path: &Path) -> bool {
+    let path = path.as_os_str();
+    run_player("pw-play", &[path])
+        || run_player("paplay", &[path])
+        || run_player("canberra-gtk-play", &["-f".as_ref(), path])
+}
+
+/// Runs a player to its end; whether it played.
+#[cfg(not(windows))]
+fn run_player(program: &str, args: &[&std::ffi::OsStr]) -> bool {
+    use std::process::{Command, Stdio};
+    Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 #[cfg(test)]

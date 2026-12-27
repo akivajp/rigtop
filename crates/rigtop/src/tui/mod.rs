@@ -293,7 +293,7 @@ fn terminal_message(announcements: &[rigtop_core::widget::Announcement]) -> Stri
         // another command.
         .map(|a| format!("\x1b]9;rigtop: {}: {}\x1b\\", a.title, a.text))
         .collect();
-    if announcements.iter().any(|a| a.sound) {
+    if announcements.iter().any(|a| a.sound.is_some()) {
         message.push('\x07');
     }
     message
@@ -1032,11 +1032,11 @@ mod tests {
 
     #[test]
     fn announcements_go_to_the_terminal() {
-        let announcement = |notify, sound| rigtop_core::widget::Announcement {
+        let announcement = |notify, sound: bool| rigtop_core::widget::Announcement {
             title: "rigtop · 7a".to_owned(),
             text: "your turn".to_owned(),
             notify,
-            sound,
+            sound: sound.then_some(rigtop_core::config::Sound::Standard),
         };
         assert_eq!(
             terminal_message(&[announcement(true, true), announcement(true, true)]),

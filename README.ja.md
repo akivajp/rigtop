@@ -192,7 +192,7 @@ TUI は 24 ビット色（約1677万色）で表示します。macOS 26 より�
 
 「alerts…」には、全ホストの今の警告がスヌーズのボタン（1時間・1日・解消するまで）付きで並び、その下に発生と解消の履歴が時刻付きで出ます（`~/.local/state/rigtop/` に保存するので、再起動しても残ります）。まだ見ていない警告があると、ボタンに件数が重大度の色で付きます。スヌーズした警告は、状態の点・カード・通知に出なくなります。TUI と `rigtop --watch` でも同じ扱いになり、期限が来ても続いていれば、あらためて知らせます。CPU コア下の「sensors…」（またはセンサー名のクリック）からは全温度・ファンを一覧するウィンドウが開き、表示名や非表示を[設定](#設定)ファイルの `[sensors]` に保存できます。
 
-いずれかのホストに新しい警告（ドライブのエラー、RAID のデバイス欠落、SMART 異常、残り容量の少ないファイルシステム、失敗した systemd サービス）が出ると、GUI はデスクトップ通知を出します（最小化していても出ます）。起動時から出ている警告は通知しません。[設定](#設定)の `[notifications] level` で `"critical"`（既定）、`"warning"`（RAID の再同期、残り容量の減少、CPU・GPU・ドライブの高温も含む）、`"off"` を選べ、しきい値は `[alerts]` で変更できます。`rigtop-gui --test-notification` で、通知の見本と[ウィジェット](#ウィジェット)の音を確認できます。
+いずれかのホストに新しい警告（ドライブのエラー、RAID のデバイス欠落、SMART 異常、残り容量の少ないファイルシステム、失敗した systemd サービス）が出ると、GUI はデスクトップ通知を出します（最小化していても出ます）。起動時から出ている警告は通知しません。[設定](#設定)の `[notifications] level` で `"critical"`（既定）、`"warning"`（RAID の再同期、残り容量の減少、CPU・GPU・ドライブの高温も含む）、`"off"` を選べ、しきい値は `[alerts]` で変更できます。`rigtop-gui --test-notification` で、通知の見本と音（[ウィジェット](#ウィジェット)に設定した音のうち最初のもの。無ければ OS の通知音）を確認できます。
 
 ## ウィジェット
 
@@ -239,11 +239,11 @@ timeout_secs = 10            # 既定 10
 name = "Jobs"
 command = "~/bin/jobs.py"
 notify = true          # GUI はデスクトップ通知、TUI は端末の通知（OSC 9 に対応した端末のみ）
-sound = true           # GUI は音、TUI は端末のベル
+sound = true           # GUI は OS の通知音（"~/bell.wav" のようにファイルも指定可）、TUI は端末のベル
 notify_min_secs = 60   # "notify" の付かない状態がこの秒数以上続いた後だけ知らせる
 ```
 
-`"urgent": true` を付けたものは、`notify_min_secs` に関係なく知らせます。
+`"urgent": true` を付けたものは、`notify_min_secs` に関係なく知らせます。音のファイルは、Windows では WAV だけが使えます（パスは `/` で区切るか、シングルクォートで囲んでください）。macOS では `afplay`、Linux では `pw-play` か `paplay` で再生できる形式も使えます。再生できないときは OS の通知音を鳴らします。`rigtop-gui --test-notification` で試聴できます。
 
 例: [`contrib/widgets/claude-code/`](contrib/widgets/claude-code/) は、Claude Code の利用枠・稼働中のセッション・サブエージェントを表示し、セッションが作業を終えたときや返事を待っているときに知らせます。[`contrib/widgets/codex/`](contrib/widgets/codex/)（試験的）は、Codex の利用枠を表示します。
 

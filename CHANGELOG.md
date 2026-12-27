@@ -12,6 +12,7 @@ include breaking changes).
 - Widgets can announce changes: a command lists what it watches (`watch` in
   its JSON), and `notify`, `sound` and `notify_min_secs` of the widget turn on
   a desktop notification and a sound in the GUI, or the terminal's in the TUI.
+  `sound` is `true` for the system's notification sound, or a sound file.
   The Claude Code widget uses it to tell when a session has finished its turn
   or needs an answer.
 - Desktop notifications on Windows, for alerts, new releases and widgets.

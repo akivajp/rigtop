@@ -44,7 +44,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::config::{BuiltinWidget, WidgetConfig};
+use crate::config::{BuiltinWidget, Sound, WidgetConfig};
 
 /// Upper bound for a command's output.
 const MAX_OUTPUT: usize = 256 * 1024;
@@ -97,8 +97,8 @@ pub struct Announcement {
     pub text: String,
     /// Show it as a notification.
     pub notify: bool,
-    /// Play a sound.
-    pub sound: bool,
+    /// Play this sound.
+    pub sound: Option<Sound>,
 }
 
 /// Finds the changes of state worth announcing between a command's runs.
@@ -110,7 +110,7 @@ pub struct Announcer {
     /// The widget's name, for items without a title.
     name: String,
     notify: bool,
-    sound: bool,
+    sound: Option<Sound>,
     /// How long the work before must have lasted.
     min: Duration,
     items: HashMap<String, Watched>,
@@ -132,10 +132,11 @@ struct Watched {
 impl Announcer {
     /// `None` when the configuration asks for no announcements.
     pub fn new(config: &WidgetConfig) -> Option<Self> {
-        (config.notify || config.sound).then(|| Self {
+        let sound = config.sound.sound();
+        (config.notify || sound.is_some()).then(|| Self {
             name: config.name.clone(),
             notify: config.notify,
-            sound: config.sound,
+            sound,
             min: Duration::from_secs(config.notify_min_secs.min(MAX_SECS)),
             items: HashMap::new(),
         })
@@ -181,7 +182,7 @@ impl Announcer {
                             },
                             text: plain_text(&item.text),
                             notify: self.notify,
-                            sound: self.sound,
+                            sound: self.sound.clone(),
                         });
                     }
                 }
@@ -652,6 +653,26 @@ mod tests {
     }
 
     #[test]
+    fn sounds_are_switched_on_or_named() {
+        let sound = |text: &str| {
+            toml::from_str::<WidgetConfig>(text)
+                .map(|config| Announcer::new(&config).and_then(|a| a.sound))
+                .map_err(|err| err.to_string())
+        };
+        assert_eq!(sound(""), Ok(None));
+        assert_eq!(sound("sound = false"), Ok(None));
+        assert_eq!(sound("sound = ''"), Ok(None));
+        assert_eq!(sound("sound = true"), Ok(Some(Sound::Standard)));
+        let file = |path: &str| Ok(Some(Sound::File(path.into())));
+        assert_eq!(sound("sound = 'C:/a b.wav'"), file("C:/a b.wav"));
+        if let Some(home) = std::env::home_dir() {
+            let bell = home.join("bell.wav");
+            assert_eq!(sound("sound = '~/bell.wav'"), Ok(Some(Sound::File(bell))));
+        }
+        assert!(sound("sound = 1").is_err_and(|e| e.contains("path of a sound file")));
+    }
+
+    #[test]
     fn announcements_are_one_plain_line() {
         let mut announcer = announcer(0);
         let now = Instant::now();
@@ -666,7 +687,7 @@ mod tests {
         assert_eq!(found[0].title, "Claude Code", "the widget's name");
         assert!(found[0].text.starts_with("a]9;x b 長"), "{}", found[0].text);
         assert_eq!(found[0].text.chars().count(), MAX_ANNOUNCEMENT);
-        assert!(found[0].notify && !found[0].sound);
+        assert!(found[0].notify && found[0].sound.is_none());
     }
 
     #[test]

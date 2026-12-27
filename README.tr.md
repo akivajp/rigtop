@@ -230,11 +230,11 @@ Bir komut, değişiklikleri de duyurabilir; örneğin bir işin bittiğini veya 
 name = "Jobs"
 command = "~/bin/jobs.py"
 notify = true          # GUI: a desktop notification; TUI: one of the terminal, where it supports OSC 9
-sound = true           # GUI: a sound; TUI: the terminal's bell
+sound = true           # GUI: the system's notification sound, or a file, e.g. "~/bell.wav"; TUI: the terminal's bell
 notify_min_secs = 60   # only after at least this long in states without "notify"
 ```
 
-`"urgent": true` içeren bir öğe, `notify_min_secs` ne olursa olsun duyurulur.
+`"urgent": true` içeren bir öğe, `notify_min_secs` ne olursa olsun duyurulur. Ses dosyası Windows'ta WAV olmalıdır (yolu `/` ile veya tek tırnak içinde yazın); macOS'ta `afplay`, Linux'ta `pw-play` veya `paplay` ile çalınabilen biçimler de kullanılabilir. Dosya çalınamazsa sistemin bildirim sesi çalınır; `rigtop-gui --test-notification` ile dinleyebilirsiniz.
 
 Örnek: [`contrib/widgets/claude-code/`](contrib/widgets/claude-code/) Claude Code'un kullanım sınırlarını, çalışan oturumlarını ve alt ajanlarını gösterir; bir oturum sırasını bitirdiğinde veya yanıt beklediğinde size haber verebilir. [`contrib/widgets/codex/`](contrib/widgets/codex/) (deneysel) Codex'un kullanım sınırlarını gösterir.
 

@@ -49,7 +49,7 @@ With `notify` and `sound` in the widget's configuration, rigtop tells you when a
 name = "Claude Code"
 command = "/path/to/rigtop/contrib/widgets/claude-code/claude-code-widget"
 notify = true          # a desktop notification (rigtop-gui), or the terminal's (rigtop)
-sound = true           # a sound, or the terminal's bell
+sound = true           # the system's notification sound (or a file: "~/bell.wav"), or the terminal's bell
 notify_min_secs = 60   # leave out turns shorter than this
 ```
 
