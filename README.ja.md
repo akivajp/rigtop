@@ -55,7 +55,7 @@ winget install rigtop
 
 このほか、後述の Scoop と zip でもインストールできます（Microsoft Store を無効にしている環境でも使えます）。
 
-**更新**: rigtop は起動時と1時間ごとに、github.com で新しいリリースが出ていないか確認します（最新リリースの確認のみで、ローカルの情報は送信しません）。新しいバージョンがあると見出しに表示し（TUI は `U`、GUI はボタン。GUI は Linux と macOS でデスクトップ通知も表示）、実行中の rigtop をそのバージョンに置き換えられます。新しいバージョンは再起動後に有効になります（GUI には再起動ボタンがあります）。`cargo install` やパッケージマネージャーでインストールしたものは書き換えず、更新用コマンドを案内します。Windows では rigtop を終了してから `scoop update rigtop` を実行するか、新しい zip で上書きしてください（Microsoft Store 版は Store が更新します）。[設定](#設定)の `[updates]` で、確認の間隔を変えたり、確認（`check = false`）や通知（`notify = false`）を止めたりできます。
+**更新**: rigtop は起動時と1時間ごとに、github.com で新しいリリースが出ていないか確認します（最新リリースの確認のみで、ローカルの情報は送信しません）。新しいバージョンがあると見出しに表示し（TUI は `U`、GUI はボタン。GUI はデスクトップ通知も表示）、実行中の rigtop をそのバージョンに置き換えられます。新しいバージョンは再起動後に有効になります（GUI には再起動ボタンがあります）。`cargo install` やパッケージマネージャーでインストールしたものは書き換えず、更新用コマンドを案内します。Windows では rigtop を終了してから `scoop update rigtop` を実行するか、新しい zip で上書きしてください（Microsoft Store 版は Store が更新します）。[設定](#設定)の `[updates]` で、確認の間隔を変えたり、確認（`check = false`）や通知（`notify = false`）を止めたりできます。
 
 または、[Releases](https://github.com/akivajp/rigtop/releases) ページから環境に合ったアーカイブを取得し、中のバイナリを `PATH` の通った場所に置いてください。
 
@@ -192,7 +192,7 @@ TUI は 24 ビット色（約1677万色）で表示します。macOS 26 より�
 
 「alerts…」には、全ホストの今の警告がスヌーズのボタン（1時間・1日・解消するまで）付きで並び、その下に発生と解消の履歴が時刻付きで出ます（`~/.local/state/rigtop/` に保存するので、再起動しても残ります）。まだ見ていない警告があると、ボタンに件数が重大度の色で付きます。スヌーズした警告は、状態の点・カード・通知に出なくなります。TUI と `rigtop --watch` でも同じ扱いになり、期限が来ても続いていれば、あらためて知らせます。CPU コア下の「sensors…」（またはセンサー名のクリック）からは全温度・ファンを一覧するウィンドウが開き、表示名や非表示を[設定](#設定)ファイルの `[sensors]` に保存できます。
 
-いずれかのホストに新しい警告（ドライブのエラー、RAID のデバイス欠落、SMART 異常、残り容量の少ないファイルシステム、失敗した systemd サービス）が出ると、GUI はデスクトップ通知を出します（最小化していても出ます。Linux と macOS のみで、Windows は未対応です）。起動時から出ている警告は通知しません。[設定](#設定)の `[notifications] level` で `"critical"`（既定）、`"warning"`（RAID の再同期、残り容量の減少、CPU・GPU・ドライブの高温も含む）、`"off"` を選べ、しきい値は `[alerts]` で変更できます。`rigtop-gui --test-notification` で通知の見本を確認できます。
+いずれかのホストに新しい警告（ドライブのエラー、RAID のデバイス欠落、SMART 異常、残り容量の少ないファイルシステム、失敗した systemd サービス）が出ると、GUI はデスクトップ通知を出します（最小化していても出ます）。起動時から出ている警告は通知しません。[設定](#設定)の `[notifications] level` で `"critical"`（既定）、`"warning"`（RAID の再同期、残り容量の減少、CPU・GPU・ドライブの高温も含む）、`"off"` を選べ、しきい値は `[alerts]` で変更できます。`rigtop-gui --test-notification` で、通知の見本と[ウィジェット](#ウィジェット)の音を確認できます。
 
 ## ウィジェット
 
@@ -222,7 +222,30 @@ timeout_secs = 10            # 既定 10
 
 `gauge` は割合（0〜1）で、バーとして描きます。バーは右へ行くほど緑から赤に変わります。残量のように多いほうが良いものは、`"gauge_style": "level"` を付けると行の色だけで描きます。`level` は `normal`・`dim`・`ok`・`warn`・`bad` のいずれかで、値（見出しなら見出し）の色です。`label_level` はラベルの色です（省略すると灰色）。`"separator": true` の行は区切り線になります。`hint` はその行の補足で、GUI でポインターを載せると表示されます。実行に失敗したときは、前回の内容を残したまま、コマンドの stderr の最後の行を表示します。
 
-例: [`contrib/widgets/claude-code/`](contrib/widgets/claude-code/) は、Claude Code の利用枠・稼働中のセッション・サブエージェントを表示します。
+ジョブが終わった、エージェントが返事を待っている、といった変化を知らせることもできます。コマンドは、見張っているものの今の状態を、行と一緒に毎回すべて出力します。前回との比較は rigtop が行います。
+
+```json
+{"rows": [],
+ "watch": [
+  {"id": "job-1", "state": "running"},
+  {"id": "job-2", "state": "done", "notify": true, "title": "Backup", "text": "finished"}
+]}
+```
+
+`"notify": true` の付いた状態に変わり、それが2回続けて報告されると知らせます（rigtop の起動時からその状態だったものは知らせません）。知らせ方はウィジェットごとに設定します。既定ではどれも無効です。
+
+```toml
+[[widgets]]
+name = "Jobs"
+command = "~/bin/jobs.py"
+notify = true          # GUI はデスクトップ通知、TUI は端末の通知（OSC 9 に対応した端末のみ）
+sound = true           # GUI は音、TUI は端末のベル
+notify_min_secs = 60   # "notify" の付かない状態がこの秒数以上続いた後だけ知らせる
+```
+
+`"urgent": true` を付けたものは、`notify_min_secs` に関係なく知らせます。
+
+例: [`contrib/widgets/claude-code/`](contrib/widgets/claude-code/) は、Claude Code の利用枠・稼働中のセッション・サブエージェントを表示し、セッションが作業を終えたときや返事を待っているときに知らせます。[`contrib/widgets/codex/`](contrib/widgets/codex/)（試験的）は、Codex の利用枠を表示します。
 
 ## SSH による遠隔監視
 

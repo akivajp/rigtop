@@ -19,7 +19,21 @@
 //! row's `level` color with `"gauge_style": "level"` (for amounts left,
 //! where a full bar is good). Commands run on the machine that displays them, through
 //! the shell (`sh -c`, or `cmd /C` on Windows).
+//!
+//! JSON output may also list things whose state is worth an announcement,
+//! which the widget's `notify` and `sound` settings turn on:
+//!
+//! ```json
+//! {"rows": [],
+//!  "watch": [{"id": "session-1", "state": "idle", "notify": true,
+//!             "title": "rigtop", "text": "your turn"}]}
+//! ```
+//!
+//! The command only reports how things are now; rigtop remembers the
+//! previous run and announces an item that went into a state with
+//! `"notify": true` (see [`Announcer`]).
 
+use std::collections::{HashMap, HashSet};
 use std::io::{ErrorKind, Read};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,12 +54,164 @@ const MAX_SECS: u64 = 365 * 86_400;
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 /// How often a sleeping runner checks whether it should stop.
 const STOP_POLL: Duration = Duration::from_millis(100);
+/// Longest title and text of an announcement, in characters.
+const MAX_ANNOUNCEMENT: usize = 200;
+/// Announcements kept while nobody collects them.
+const MAX_PENDING: usize = 20;
+/// Watched items remembered after they are gone from the output.
+const MAX_WATCHED: usize = 500;
 
 /// What a command reported.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct WidgetOutput {
     pub rows: Vec<WidgetRow>,
+    /// Things whose changes of state can be announced.
+    pub watch: Vec<WatchItem>,
+}
+
+/// Something with a state, e.g. a session that is busy or waits for you.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WatchItem {
+    /// Tells the item apart from others, the same in every run. Items
+    /// without one are ignored.
+    pub id: String,
+    /// Any word; only whether it changed matters.
+    pub state: String,
+    /// Whether getting into this state is worth an announcement.
+    pub notify: bool,
+    /// Announced however short the work before was, whatever
+    /// `notify_min_secs` says (e.g. a question that blocks the work).
+    pub urgent: bool,
+    /// Heading of the announcement; the widget's name when empty.
+    pub title: String,
+    /// What happened.
+    pub text: String,
+}
+
+/// Something to tell the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Announcement {
+    pub title: String,
+    pub text: String,
+    /// Show it as a notification.
+    pub notify: bool,
+    /// Play a sound.
+    pub sound: bool,
+}
+
+/// Finds the changes of state worth announcing between a command's runs.
+///
+/// A new state counts once two runs in a row report it: between two steps of
+/// the same work, things often look finished for a moment.
+#[derive(Debug)]
+pub struct Announcer {
+    /// The widget's name, for items without a title.
+    name: String,
+    notify: bool,
+    sound: bool,
+    /// How long the work before must have lasted.
+    min: Duration,
+    items: HashMap<String, Watched>,
+}
+
+/// What is known about one item.
+#[derive(Debug)]
+struct Watched {
+    state: String,
+    /// Whether `state` is one to announce, i.e. no work goes on.
+    resting: bool,
+    /// When the current work, or rest, began (or was first seen). Work may
+    /// go through several states.
+    since: Instant,
+    /// Another state seen in the latest run only, and when.
+    next: Option<(String, Instant)>,
+}
+
+impl Announcer {
+    /// `None` when the configuration asks for no announcements.
+    pub fn new(config: &WidgetConfig) -> Option<Self> {
+        (config.notify || config.sound).then(|| Self {
+            name: config.name.clone(),
+            notify: config.notify,
+            sound: config.sound,
+            min: Duration::from_secs(config.notify_min_secs.min(MAX_SECS)),
+            items: HashMap::new(),
+        })
+    }
+
+    /// Takes in the items of a run at `now`. An item seen for the first time
+    /// is only remembered: its state is on screen already.
+    pub fn update(&mut self, items: &[WatchItem], now: Instant) -> Vec<Announcement> {
+        let mut announcements = Vec::new();
+        for item in items.iter().filter(|item| !item.id.is_empty()) {
+            let Some(watched) = self.items.get_mut(&item.id) else {
+                self.items.insert(
+                    item.id.clone(),
+                    Watched {
+                        state: item.state.clone(),
+                        resting: item.notify,
+                        since: now,
+                        next: None,
+                    },
+                );
+                continue;
+            };
+            if watched.state == item.state {
+                watched.next = None;
+                continue;
+            }
+            match watched.next.take() {
+                Some((state, at)) if state == item.state => {
+                    let worked =
+                        !watched.resting && at.saturating_duration_since(watched.since) >= self.min;
+                    watched.state = state;
+                    if watched.resting != item.notify {
+                        watched.resting = item.notify;
+                        watched.since = at;
+                    }
+                    if item.notify && (item.urgent || worked) {
+                        let title = plain_text(&item.title);
+                        announcements.push(Announcement {
+                            title: if title.is_empty() {
+                                plain_text(&self.name)
+                            } else {
+                                title
+                            },
+                            text: plain_text(&item.text),
+                            notify: self.notify,
+                            sound: self.sound,
+                        });
+                    }
+                }
+                _ => watched.next = Some((item.state.clone(), now)),
+            }
+        }
+        // Items gone for one run (a command that missed them) stay known.
+        if self.items.len() > MAX_WATCHED {
+            let current: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
+            self.items.retain(|id, _| current.contains(id.as_str()));
+        }
+        announcements
+    }
+}
+
+/// `text` on one line, without control characters (terminals act on them)
+/// and not longer than an announcement should be.
+fn plain_text(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut kept: String = line
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_ANNOUNCEMENT + 1)
+        .collect();
+    if kept.chars().count() > MAX_ANNOUNCEMENT {
+        kept.pop();
+        kept.pop();
+        kept.push('…');
+    }
+    kept
 }
 
 /// One line of a widget.
@@ -114,6 +280,7 @@ pub fn parse_output(stdout: &str) -> WidgetOutput {
                 ..Default::default()
             })
             .collect(),
+        watch: Vec::new(),
     }
 }
 
@@ -163,6 +330,14 @@ impl Widget {
         }
     }
 
+    /// What to tell the user since the last call.
+    pub fn take_announcements(&self) -> Vec<Announcement> {
+        match &self.source {
+            WidgetSource::Command { runner, .. } => runner.take_announcements(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the last update is older than three intervals.
     pub fn is_stale(&self, state: &WidgetState) -> bool {
         match (&self.source, state.updated) {
@@ -192,6 +367,7 @@ where
                             command.clone(),
                             interval,
                             Duration::from_secs(config.timeout_secs.clamp(1, MAX_SECS)),
+                            Announcer::new(config),
                             notify.clone(),
                         ),
                         interval,
@@ -214,27 +390,43 @@ where
 /// thread after the current run (without waiting for it).
 pub struct CommandRunner {
     state: Arc<Mutex<WidgetState>>,
+    announcements: Arc<Mutex<Vec<Announcement>>>,
     stop: Arc<AtomicBool>,
 }
 
 impl CommandRunner {
-    pub fn spawn<F>(command: String, interval: Duration, timeout: Duration, notify: F) -> Self
+    pub fn spawn<F>(
+        command: String,
+        interval: Duration,
+        timeout: Duration,
+        mut announcer: Option<Announcer>,
+        notify: F,
+    ) -> Self
     where
         F: Fn() + Send + 'static,
     {
         let state = Arc::new(Mutex::new(WidgetState::default()));
+        let announcements = Arc::new(Mutex::new(Vec::new()));
+        let pending = Arc::clone(&announcements);
         let stop = Arc::new(AtomicBool::new(false));
         let (shared, stopping) = (Arc::clone(&state), Arc::clone(&stop));
         let spawned = thread::Builder::new()
             .name("rigtop-widget".to_owned())
             .spawn(move || {
                 while !stopping.load(Ordering::Relaxed) {
-                    let result = run_command(&command, timeout);
+                    let result = run_command(&command, timeout).map(|out| parse_output(&out));
+                    if let (Some(announcer), Ok(output)) = (&mut announcer, &result) {
+                        let new = announcer.update(&output.watch, Instant::now());
+                        let mut pending = pending.lock().unwrap_or_else(|e| e.into_inner());
+                        pending.extend(new);
+                        let excess = pending.len().saturating_sub(MAX_PENDING);
+                        pending.drain(..excess);
+                    }
                     {
                         let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
                         match result {
-                            Ok(stdout) => {
-                                state.output = Some(parse_output(&stdout));
+                            Ok(output) => {
+                                state.output = Some(output);
                                 state.error = None;
                             }
                             Err(error) => state.error = Some(error),
@@ -252,7 +444,16 @@ impl CommandRunner {
             state.lock().unwrap_or_else(|e| e.into_inner()).error =
                 Some(format!("cannot start a thread: {err}"));
         }
-        Self { state, stop }
+        Self {
+            state,
+            announcements,
+            stop,
+        }
+    }
+
+    /// What there is to announce since the last call.
+    pub fn take_announcements(&self) -> Vec<Announcement> {
+        std::mem::take(&mut *self.announcements.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub fn state(&self) -> WidgetState {
@@ -376,6 +577,107 @@ impl PipeReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(state: &str, notify: bool) -> WatchItem {
+        WatchItem {
+            id: "s1".to_owned(),
+            state: state.to_owned(),
+            notify,
+            title: "rigtop".to_owned(),
+            text: "your turn".to_owned(),
+            ..Default::default()
+        }
+    }
+
+    fn announcer(min: u64) -> Announcer {
+        Announcer::new(&WidgetConfig {
+            name: "Claude Code".to_owned(),
+            notify: true,
+            notify_min_secs: min,
+            ..Default::default()
+        })
+        .expect("asked for")
+    }
+
+    /// Announcements of runs five seconds apart.
+    fn announced(announcer: &mut Announcer, runs: &[WatchItem]) -> Vec<usize> {
+        let start = Instant::now();
+        runs.iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let now = start + Duration::from_secs(5 * i as u64);
+                announcer.update(std::slice::from_ref(item), now).len()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn announces_a_state_two_runs_agree_on() {
+        let (busy, idle) = (item("busy", false), item("idle", true));
+        // Not what was there at the start, and each change once.
+        let runs = [
+            &idle, &busy, &busy, &idle, &idle, &idle, &busy, &busy, &idle, &idle,
+        ];
+        let runs: Vec<WatchItem> = runs.into_iter().cloned().collect();
+        assert_eq!(
+            announced(&mut announcer(0), &runs),
+            [0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+        );
+        // Idle for a moment between two steps is not the end of the work.
+        let runs = [&busy, &idle, &busy, &idle, &busy].map(Clone::clone);
+        assert_eq!(announced(&mut announcer(0), &runs), [0; 5]);
+        // Without `notify` or `sound` there is nothing to track.
+        assert!(Announcer::new(&WidgetConfig::default()).is_none());
+    }
+
+    #[test]
+    fn short_work_is_not_announced_unless_urgent() {
+        let (busy, idle) = (item("busy", false), item("idle", true));
+        let runs = [&busy, &busy, &idle, &idle].map(Clone::clone);
+        assert_eq!(announced(&mut announcer(10), &runs), [0, 0, 0, 1]);
+        assert_eq!(announced(&mut announcer(11), &runs), [0, 0, 0, 0]);
+        let urgent = WatchItem {
+            urgent: true,
+            ..item("waiting", true)
+        };
+        let runs = [&busy, &busy, &urgent, &urgent].map(Clone::clone);
+        assert_eq!(announced(&mut announcer(11), &runs), [0, 0, 0, 1]);
+        // Work may go through several states; its whole length counts.
+        let background = item("background", false);
+        let runs = [&busy, &busy, &background, &background, &idle, &idle].map(Clone::clone);
+        assert_eq!(announced(&mut announcer(20), &runs), [0, 0, 0, 0, 0, 1]);
+        // From one state of rest to another there was no work to announce.
+        let runs = [&urgent, &urgent, &idle, &idle].map(Clone::clone);
+        assert_eq!(announced(&mut announcer(0), &runs), [0; 4]);
+    }
+
+    #[test]
+    fn announcements_are_one_plain_line() {
+        let mut announcer = announcer(0);
+        let now = Instant::now();
+        let wild = WatchItem {
+            title: String::new(),
+            text: format!("a\x1b]9;x\x07\nb {}", "長".repeat(300)),
+            ..item("idle", true)
+        };
+        announcer.update(&[item("busy", false)], now);
+        announcer.update(std::slice::from_ref(&wild), now);
+        let found = announcer.update(&[wild], now);
+        assert_eq!(found[0].title, "Claude Code", "the widget's name");
+        assert!(found[0].text.starts_with("a]9;x b 長"), "{}", found[0].text);
+        assert_eq!(found[0].text.chars().count(), MAX_ANNOUNCEMENT);
+        assert!(found[0].notify && !found[0].sound);
+    }
+
+    #[test]
+    fn watch_items_are_read_from_the_output() {
+        let output = parse_output(
+            r#"{"rows": [], "watch": [{"id": "a", "state": "idle", "notify": true}]}"#,
+        );
+        assert_eq!(output.watch.len(), 1);
+        assert!(output.watch[0].notify && !output.watch[0].urgent);
+        assert!(parse_output(r#"{"rows": []}"#).watch.is_empty());
+    }
 
     #[test]
     fn parses_json_and_plain_text() {

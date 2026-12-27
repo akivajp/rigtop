@@ -55,7 +55,7 @@ Paket imzalıdır (SmartScreen uyarısı vermez) ve Store tarafından güncel tu
 
 Aşağıdaki Scoop ve zip seçenekleri de Windows'ta, Microsoft Store'un kapalı olduğu ortamlarda bile çalışır.
 
-**Güncellemeler**: rigtop başlangıçta ve her saat başı github.com üzerinde yeni bir sürüm olup olmadığını kontrol eder (yalnızca en son sürümün hangisi olduğunu sorar; makinenizle ilgili hiçbir veri gönderilmez). Yeni bir sürüm olduğunda başlık bunu bildirir (TUI'de `U`, GUI'de Linux ve macOS'ta masaüstü bildirimi de gösteren bir düğme) ve çalışan programın yerine kurulum yapmayı teklif eder; yeni sürüm yeniden başlatmanın ardından çalışır (GUI'de yeniden başlatma düğmesi vardır). `cargo install` veya bir paket yöneticisinden kurulan kopyalara dokunulmaz, yalnızca güncelleme komutu gösterilir; Windows'ta rigtop'tan çıkıp `scoop update rigtop` çalıştırın veya yeni zip ile değiştirin (Microsoft Store kopyasını kendisi günceller). [Yapılandırma](#yapılandırma) içindeki `[updates]` bölümü aralığı değiştirir veya kontrolü (`check = false`) ya da bildirimi (`notify = false`) kapatır.
+**Güncellemeler**: rigtop başlangıçta ve her saat başı github.com üzerinde yeni bir sürüm olup olmadığını kontrol eder (yalnızca en son sürümün hangisi olduğunu sorar; makinenizle ilgili hiçbir veri gönderilmez). Yeni bir sürüm olduğunda başlık bunu bildirir (TUI'de `U`, GUI'de masaüstü bildirimi de gösteren bir düğme) ve çalışan programın yerine kurulum yapmayı teklif eder; yeni sürüm yeniden başlatmanın ardından çalışır (GUI'de yeniden başlatma düğmesi vardır). `cargo install` veya bir paket yöneticisinden kurulan kopyalara dokunulmaz, yalnızca güncelleme komutu gösterilir; Windows'ta rigtop'tan çıkıp `scoop update rigtop` çalıştırın veya yeni zip ile değiştirin (Microsoft Store kopyasını kendisi günceller). [Yapılandırma](#yapılandırma) içindeki `[updates]` bölümü aralığı değiştirir veya kontrolü (`check = false`) ya da bildirimi (`notify = false`) kapatır.
 
 Alternatif olarak [Releases](https://github.com/akivajp/rigtop/releases) sayfasından platformunuza uygun arşivi indirip ikili dosyaları `PATH` dizininize koyabilirsiniz:
 
@@ -183,7 +183,7 @@ Yeniden boyutlandırmak için panel kenarlıklarını, yeniden düzenlemek için
 
 Ctrl + fare tekerleği, Ctrl + `+` / `-` / `0` veya CPU paneli başlığındaki `A-` / `A+` düğmeleriyle yakınlaştırın. Yakınlaştırma düzeyi, panel düzeni ve işlem listesinin sıralama, ağaç ve onay kutuları bir sonraki başlangıçta geri yüklenir (işlem listesi ayarları her ana bilgisayar için saklanır); "panels…" her paneli gösterir veya gizler (diğerleri boşluğu doldurur) ve "reset layout" tüm panellerle varsayılan düzeni geri getirir. Yanındaki "graph" düğmesi grafiklerin kapsadığı süreyi ayarlar (genişliğe sığdır veya son 1, 5, 15 dakika, 1, 6 ya da 24 saat) ve bir sonraki başlangıçta da geri yüklenir. "alerts…" her ana bilgisayarın şu anki uyarılarını (her biri için 1 saat, 1 gün, temizlenene kadar erteleme düğmeleriyle) ve oturumlar arasında (`~/.local/state/rigtop/` içinde) saklanan geçmişini listeler; siz bakana kadar yeni uyarıların sayısını kendi renginde gösterir. Ertelenen bir uyarı durum noktalarından, kartlardan ve bildirimlerden (TUI ve `rigtop --watch` dahil, aynı listeyi paylaşırlar) çıkarılır ve erteleme bittiğinde hâlâ devam ediyorsa yeniden duyurulur. CPU çekirdeklerinin altındaki "sensors…" (veya bir sensörün adına tıklamak), tüm sıcaklık ve fanları adlandırmak veya gizlemek için listeleyen bir pencere açar; [yapılandırma](#yapılandırma) dosyasına `[sensors]` bölümünü kaydeder.
 
-Herhangi bir ana bilgisayarda yeni bir uyarı göründüğünde (disk hataları, eksik RAID aygıtı, başarısız SMART, neredeyse dolu dosya sistemi, başarısız systemd servisi), GUI simge durumuna küçültülmüşken bile bir masaüstü bildirimi gösterir (Linux ve macOS; henüz Windows'ta yok). Başlangıçta zaten mevcut olan uyarılar duyurulmaz. [Yapılandırma](#yapılandırma) içindeki `[notifications] level` ayarı `"critical"` (varsayılan), `"warning"` (yeniden senkronizasyonlar, dolan dosya sistemleri, sıcak CPU'lar, GPU'lar ve diskler dahil) veya `"off"` değerlerini alır; eşikler `[alerts]` içindedir; `rigtop-gui --test-notification` örnek bir bildirim gösterir.
+Herhangi bir ana bilgisayarda yeni bir uyarı göründüğünde (disk hataları, eksik RAID aygıtı, başarısız SMART, neredeyse dolu dosya sistemi, başarısız systemd servisi), GUI simge durumuna küçültülmüşken bile bir masaüstü bildirimi gösterir. Başlangıçta zaten mevcut olan uyarılar duyurulmaz. [Yapılandırma](#yapılandırma) içindeki `[notifications] level` ayarı `"critical"` (varsayılan), `"warning"` (yeniden senkronizasyonlar, dolan dosya sistemleri, sıcak CPU'lar, GPU'lar ve diskler dahil) veya `"off"` değerlerini alır; eşikler `[alerts]` içindedir; `rigtop-gui --test-notification` örnek bir bildirim gösterir ve [widget'ların](#widgetlar) sesini çalar.
 
 ## Widget'lar
 
@@ -213,7 +213,30 @@ Komut düz metin (satır başına bir satır) veya her alanı isteğe bağlı ol
 
 `gauge` bir çubuk olarak çizilen orandır (uzunluğu boyunca yeşilden kırmızıya veya kalan miktarlar için `"gauge_style": "level"` ile satırın renginde), `level` ise `normal`, `dim`, `ok`, `warn`, `bad` değerlerinden biridir (değerin veya başlığın rengi); `label_level` etiket için aynıdır (belirtilmezse `dim`). `"separator": true` içeren bir satır çizgi çizer. `hint`, GUI'de imleç satırın üzerine geldiğinde gösterilen ek bilgidir. Bir çalıştırma başarısız olduğunda, widget son satırları korur ve komutun stderr çıktısının son satırını gösterir.
 
-Örnek: [`contrib/widgets/claude-code/`](contrib/widgets/claude-code/) Claude Code'un kullanım sınırlarını, çalışan oturumlarını ve alt ajanlarını gösterir.
+Bir komut, değişiklikleri de duyurabilir; örneğin bir işin bittiğini veya bir ajanın yanıtınızı beklediğini. İzlediği şeyleri her çalıştırmada o anki durumlarıyla satırların yanında listeler; çalıştırmaları rigtop karşılaştırır:
+
+```json
+{"rows": [],
+ "watch": [
+  {"id": "job-1", "state": "running"},
+  {"id": "job-2", "state": "done", "notify": true, "title": "Backup", "text": "finished"}
+]}
+```
+
+`"notify": true` içeren bir duruma geçen öğe, art arda iki çalıştırma bunu bildirdiğinde duyurulur (rigtop başladığında zaten o durumdaysa duyurulmaz). Nasıl duyurulacağını widget'ın ayarları belirler; hepsi varsayılan olarak kapalıdır:
+
+```toml
+[[widgets]]
+name = "Jobs"
+command = "~/bin/jobs.py"
+notify = true          # GUI: a desktop notification; TUI: one of the terminal, where it supports OSC 9
+sound = true           # GUI: a sound; TUI: the terminal's bell
+notify_min_secs = 60   # only after at least this long in states without "notify"
+```
+
+`"urgent": true` içeren bir öğe, `notify_min_secs` ne olursa olsun duyurulur.
+
+Örnek: [`contrib/widgets/claude-code/`](contrib/widgets/claude-code/) Claude Code'un kullanım sınırlarını, çalışan oturumlarını ve alt ajanlarını gösterir; bir oturum sırasını bitirdiğinde veya yanıt beklediğinde size haber verebilir. [`contrib/widgets/codex/`](contrib/widgets/codex/) (deneysel) Codex'un kullanım sınırlarını gösterir.
 
 ## SSH üzerinden uzaktan izleme
 

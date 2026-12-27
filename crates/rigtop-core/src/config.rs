@@ -99,6 +99,9 @@
 //! name = "Rates"
 //! command = "~/bin/rates.sh"   # prints text or JSON rows, see `widget`
 //! interval_secs = 60
+//! notify = true          # announce changes of what the command watches...
+//! sound = true           # ...and play a sound
+//! notify_min_secs = 60   # only after work of at least this long
 //!
 //! ```
 //!
@@ -262,6 +265,13 @@ pub struct WidgetConfig {
     pub interval_secs: u64,
     /// Seconds after which a run is killed.
     pub timeout_secs: u64,
+    /// Show a notification when something the command watches gets into a
+    /// state that asks for it (see [`crate::widget::WatchItem`]).
+    pub notify: bool,
+    /// Play a sound then, with or without a notification.
+    pub sound: bool,
+    /// Only after the thing was at work for this many seconds.
+    pub notify_min_secs: u64,
 }
 
 impl Default for WidgetConfig {
@@ -272,6 +282,9 @@ impl Default for WidgetConfig {
             builtin: None,
             interval_secs: 5,
             timeout_secs: 10,
+            notify: false,
+            sound: false,
+            notify_min_secs: 0,
         }
     }
 }

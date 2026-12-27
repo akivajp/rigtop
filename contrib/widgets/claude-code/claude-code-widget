@@ -633,13 +633,47 @@ def session_line(session, agents, now):
     return status, name, "normal", (2, 0)
 
 
+def watch_item(session, agents):
+    """The session as an entry of the output's `watch` list, from which
+    rigtop announces (with `notify` or `sound` in its configuration) that a
+    session finished its turn or stopped to ask something. None when the
+    session cannot be told apart from others or its status is unknown."""
+    identity = session.get("sessionId") or session.get("pid")
+    status = session.get("status")
+    if not identity or status not in ("busy", "waiting", "idle"):
+        return None
+    text = ""
+    if status == "waiting":
+        text = f"needs {session.get('waitingFor') or 'you'}"
+    elif status == "idle":
+        # Its turn ended, but work it started goes on: it resumes by itself.
+        if agents or running_commands(session):
+            status = "background"
+        else:
+            text = "your turn"
+    project = os.path.basename(session.get("cwd", "").rstrip("/\\")) or "Claude Code"
+    return {
+        "id": str(identity),
+        "state": status,
+        "notify": bool(text),
+        "urgent": status == "waiting",
+        "title": f"{project} · {short_name(session)}",
+        "text": text,
+    }
+
+
 def session_rows(now):
+    """The rows of the sessions, and their entries of the `watch` list."""
     found = sessions()
     if not found:
-        return [row("no running sessions", level="dim")]
-    listed, hidden = [], 0
+        return [row("no running sessions", level="dim")], []
+    listed, hidden, watch = [], 0, []
     for session in found:
         agents = active_subagents(session, now)
+        # Also those left out below: they may get back to work.
+        item = watch_item(session, agents)
+        if item:
+            watch.append(item)
         line = session_line(session, agents, now)
         if line is None:
             hidden += 1
@@ -682,14 +716,15 @@ def session_rows(now):
             )
     if hidden:
         rows.append(row(f"+{hidden} idle over {duration(HIDE_SECS)}", level="dim"))
-    return rows or [row("no running sessions", level="dim")]
+    return rows or [row("no running sessions", level="dim")], watch
 
 
 def main():
     now = time.time()
     # A line between the usage limits and the sessions.
-    rows = limit_rows(now) + [row(separator=True)] + session_rows(now)
-    json.dump({"rows": rows}, sys.stdout, ensure_ascii=False)
+    sessions_part, watch = session_rows(now)
+    rows = limit_rows(now) + [row(separator=True)] + sessions_part
+    json.dump({"rows": rows, "watch": watch}, sys.stdout, ensure_ascii=False)
     print()
 
 

@@ -30,6 +30,7 @@ toml = "1.1.8"
 
 # Not on Windows: there notify-rust shows toasts under PowerShell's app id,
 # which got the unsigned executable quarantined by Microsoft Defender.
+# src/tray.rs shows them instead.
 [target."cfg(not(windows))".dependencies]
 notify-rust = "4.18.2"
 
@@ -39,4 +40,4 @@ notify-rust = "4.18.2"
 winresource = "0.1.34"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

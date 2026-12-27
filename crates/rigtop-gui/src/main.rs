@@ -18,6 +18,8 @@ mod notify;
 mod overview;
 mod panels;
 mod sensors_dialog;
+#[cfg(windows)]
+mod tray;
 mod update_dialog;
 mod widget_panel;
 mod widgets;
@@ -62,8 +64,8 @@ struct Cli {
     #[arg(long)]
     demo: bool,
 
-    /// Show a sample desktop notification at startup, to check that alert
-    /// notifications reach the desktop.
+    /// Show a sample desktop notification and play the sound at startup, to
+    /// check that they reach you.
     #[arg(long)]
     test_notification: bool,
 }
@@ -101,9 +103,6 @@ fn run() -> Result<()> {
     .context("failed to load the configuration")?;
 
     if cli.test_notification {
-        if !notify::SUPPORTED {
-            bail!("desktop notifications are not available on Windows yet");
-        }
         notify::send_test();
     }
 

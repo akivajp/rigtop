@@ -40,6 +40,25 @@ A rigtop [widget](../../../README.md#widgets) showing the subscription usage lim
 - Sessions are named without the project prefix, under the project's name, indented like a tree: a session's status under the project, its `ctx` and subagents under the session. A busy session tells how long it has been working; an idle one whether its turn ended with work still running in the background (`waiting on 1 task, 2 agents`) or it waits for you (`your turn`), and for how long.
 - Working sessions (busy, or with background work) come first, in green, the one at it longest first; then the ones waiting for you, most recent first. One stopped at a permission prompt (`waiting`) stays yellow; one whose turn ended (`your turn`) is yellow for an hour (`RIGTOP_CLAUDE_FRESH_SECS`), then grey without its `ctx` row, and left out after 2 hours (`RIGTOP_CLAUDE_HIDE_SECS`, 0 to keep them all), counted on the last line. A project's name is yellow while one of its sessions waits for you (a permission prompt, or a turn ended under an hour ago), else green while one works, and grey when all are left waiting; it is repeated where the order moves to another project and back.
 
+## Being told when a session needs you
+
+With `notify` and `sound` in the widget's configuration, rigtop tells you when a session has finished its turn (`your turn`) or stopped to ask something (`needs permission prompt`), also while its window is minimized:
+
+```toml
+[[widgets]]
+name = "Claude Code"
+command = "/path/to/rigtop/contrib/widgets/claude-code/claude-code-widget"
+notify = true          # a desktop notification (rigtop-gui), or the terminal's (rigtop)
+sound = true           # a sound, or the terminal's bell
+notify_min_secs = 60   # leave out turns shorter than this
+```
+
+- A turn that ended with work still running in the background is not announced: the session resumes by itself. A server left running in the background counts as such work, too.
+- Questions and permission prompts are announced however short the turn was.
+- It takes two runs of the widget to be sure, i.e. 5 to 10 seconds with the default `interval_secs`.
+- Every session counts, also one you are looking at. What was already waiting when rigtop started is not announced.
+- With the widget run over SSH, the notification still appears on the machine that shows rigtop.
+
 It reads files Claude Code writes, some of which are internal and may change between versions; it then shows fewer rows rather than failing. Requires Python 3 (standard library only).
 
 ## Setup

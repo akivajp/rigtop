@@ -55,7 +55,7 @@ The package is signed (no SmartScreen warning) and the Store keeps it up to date
 
 Scoop and the zip, both below, work on Windows too, also where the Microsoft Store is turned off.
 
-**Updates**: rigtop looks for a new release on github.com at startup and every hour (it only asks which release is the latest; nothing about your machine is sent). When there is one, the title says so (`U` in the TUI, a button in the GUI, which also shows a desktop notification on Linux and macOS) and offers to install it in place of the running program; the new version runs after a restart (the GUI has a restart button). Copies from `cargo install` or a package manager are left alone, with the command to update them; on Windows, quit rigtop and run `scoop update rigtop` or replace it with the new zip (the Microsoft Store updates its copy by itself). `[updates]` in the [configuration](#configuration) changes the interval or turns the check (`check = false`) or the notification (`notify = false`) off.
+**Updates**: rigtop looks for a new release on github.com at startup and every hour (it only asks which release is the latest; nothing about your machine is sent). When there is one, the title says so (`U` in the TUI, a button in the GUI, which also shows a desktop notification) and offers to install it in place of the running program; the new version runs after a restart (the GUI has a restart button). Copies from `cargo install` or a package manager are left alone, with the command to update them; on Windows, quit rigtop and run `scoop update rigtop` or replace it with the new zip (the Microsoft Store updates its copy by itself). `[updates]` in the [configuration](#configuration) changes the interval or turns the check (`check = false`) or the notification (`notify = false`) off.
 
 Or download an archive for your platform from the [Releases](https://github.com/akivajp/rigtop/releases) page and put the binaries on your `PATH`:
 
@@ -181,7 +181,7 @@ Drag panel borders to resize and panel titles to rearrange. Click a column heade
 
 Zoom with Ctrl + mouse wheel, Ctrl + `+` / `-` / `0`, or the `A-` / `A+` buttons in the CPU panel title. The zoom level, the panel layout and the process list's sort, tree and checkboxes are restored on the next start (the process list's for every host); "panels…" shows or hides each panel (the others take the room), and "reset layout" brings back the default arrangement with every panel. The "graph" button next to them sets the time the graphs cover (fit to the width, or the last 1, 5, 15 minutes, 1, 6 or 24 hours), also restored on the next start. "alerts…" lists every host's alerts now, each with buttons to snooze it (1 hour, 1 day, until it clears), and their history as they appeared and cleared, kept between runs (in `~/.local/state/rigtop/`); it shows the number of new ones, in their color, until you look. A snoozed alert leaves the status dots, the cards and the notifications, also those of the TUI and `rigtop --watch` (they share the list), and is announced again if it is still there when the snooze ends. "sensors…" under the CPU cores (or a click on a sensor's name) opens a window listing every temperature and fan, to name or hide them; it saves `[sensors]` in the [configuration](#configuration) file.
 
-When a new alert appears on any host (drive errors, a missing RAID device, failing SMART, a nearly full filesystem, a failed systemd service), the GUI shows a desktop notification, also while it is minimized (Linux and macOS; not on Windows yet). Alerts present at startup are not announced. `[notifications] level` in the [configuration](#configuration) picks `"critical"` (default), `"warning"` (also resyncs, filling filesystems, hot CPUs, GPUs and drives) or `"off"`; the thresholds are in `[alerts]`; `rigtop-gui --test-notification` shows a sample notification.
+When a new alert appears on any host (drive errors, a missing RAID device, failing SMART, a nearly full filesystem, a failed systemd service), the GUI shows a desktop notification, also while it is minimized. Alerts present at startup are not announced. `[notifications] level` in the [configuration](#configuration) picks `"critical"` (default), `"warning"` (also resyncs, filling filesystems, hot CPUs, GPUs and drives) or `"off"`; the thresholds are in `[alerts]`; `rigtop-gui --test-notification` shows a sample notification and plays the sound of [widgets](#widgets).
 
 ## Widgets
 
@@ -211,7 +211,30 @@ The command prints plain text (one row per line) or JSON rows, every field optio
 
 `gauge` is a fraction drawn as a bar (green to red along its length, or in the row's color with `"gauge_style": "level"`, for amounts left), `level` one of `normal`, `dim`, `ok`, `warn`, `bad` (the color of the value, or of a heading), `label_level` the same for the label (dim when left out). A row with `"separator": true` draws a line. `hint` is more about the row, shown in the GUI when the pointer rests on it. When a run fails, the widget keeps the last rows and shows the last line of the command's stderr.
 
-Example: [`contrib/widgets/claude-code/`](contrib/widgets/claude-code/) shows Claude Code's usage limits, running sessions and subagents.
+A command can also have changes announced, e.g. that a job is done or an agent waits for your answer. It lists what it watches next to the rows, always with the state right now, and rigtop compares the runs:
+
+```json
+{"rows": [],
+ "watch": [
+  {"id": "job-1", "state": "running"},
+  {"id": "job-2", "state": "done", "notify": true, "title": "Backup", "text": "finished"}
+]}
+```
+
+An item that gets into a state with `"notify": true` is announced once two runs in a row report it, unless it was like that when rigtop started. What the announcement does is up to the widget's settings, all off by default:
+
+```toml
+[[widgets]]
+name = "Jobs"
+command = "~/bin/jobs.py"
+notify = true          # GUI: a desktop notification; TUI: one of the terminal, where it supports OSC 9
+sound = true           # GUI: a sound; TUI: the terminal's bell
+notify_min_secs = 60   # only after at least this long in states without "notify"
+```
+
+An item with `"urgent": true` is announced whatever `notify_min_secs` says.
+
+Example: [`contrib/widgets/claude-code/`](contrib/widgets/claude-code/) shows Claude Code's usage limits, running sessions and subagents, and can tell you when a session has finished its turn or needs an answer. [`contrib/widgets/codex/`](contrib/widgets/codex/) (experimental) shows Codex's usage limits.
 
 ## Remote monitoring over SSH
 

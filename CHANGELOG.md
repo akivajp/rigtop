@@ -7,6 +7,21 @@ include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- Widgets can announce changes: a command lists what it watches (`watch` in
+  its JSON), and `notify`, `sound` and `notify_min_secs` of the widget turn on
+  a desktop notification and a sound in the GUI, or the terminal's in the TUI.
+  The Claude Code widget uses it to tell when a session has finished its turn
+  or needs an answer.
+- Desktop notifications on Windows, for alerts, new releases and widgets.
+- `contrib/widgets/codex/` (experimental): a widget with Codex's usage limits,
+  read from its session records.
+- The process list shows which model an inference server serves, and on which
+  port, before its command (vLLM and its workers, SGLang, `llama-server`, Text
+  Generation Inference, `mlx_lm.server`); the process details have it as
+  "Serves". Read from the command line, so not for Ollama.
+
 ## [0.40.0] - 2026-12-27
 
 ### Added

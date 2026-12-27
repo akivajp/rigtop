@@ -1,9 +1,7 @@
 //! Desktop notifications when a new alert appears on a host (a drive
 //! failing, a RAID device missing, a filesystem almost full...), so problems
-//! surface even while the window is in the background.
-//!
-//! Not on Windows yet: notify-rust shows Windows toasts under PowerShell's
-//! app id, and that got the unsigned executable flagged by Defender.
+//! surface even while the window is in the background; and the notifications
+//! and sounds widgets ask for.
 
 use std::collections::{HashMap, HashSet};
 #[cfg(not(windows))]
@@ -11,6 +9,7 @@ use std::thread;
 
 use rigtop_core::config::NotifyLevel;
 use rigtop_core::view::{Alert, Severity, alert_key as key};
+use rigtop_core::widget::Announcement;
 
 /// Remembers each host's alerts to announce only new ones.
 pub struct Notifier {
@@ -51,7 +50,7 @@ impl Notifier {
     }
 }
 
-/// The notification `--test-notification` shows.
+/// The notification and the sound of `--test-notification`.
 pub fn send_test() {
     send(
         "rigtop",
@@ -60,47 +59,112 @@ pub fn send_test() {
             text: "Test notification: alerts will appear like this.".to_owned(),
         },
     );
+    play_sound();
 }
 
-/// Whether this build can show desktop notifications.
-pub const SUPPORTED: bool = cfg!(not(windows));
-
-/// Shows a notification without blocking the UI (the notification service
-/// may be slow or missing; errors are ignored). Does nothing on Windows.
-#[cfg(not(windows))]
+/// Shows an alert of a host.
 pub fn send(host: &str, alert: &Alert) {
     let summary = match alert.severity {
         Severity::Critical => format!("rigtop: {host} needs attention"),
         Severity::Warning => format!("rigtop: {host}"),
     };
-    let body = alert.text.clone();
-    thread::spawn(move || {
-        let _ = notify_rust::Notification::new()
-            .appname("rigtop")
-            .summary(&summary)
-            .body(&body)
-            .show();
-    });
+    show(summary, alert.text.clone(), false);
 }
 
-#[cfg(windows)]
-pub fn send(_host: &str, _alert: &Alert) {}
-
-/// Announces a new release of rigtop. Does nothing on Windows.
-#[cfg(not(windows))]
+/// Announces a new release of rigtop.
 pub fn send_release(version: &str) {
-    let summary = format!("rigtop {version} is out");
+    show(
+        format!("rigtop {version} is out"),
+        "Update from the button in rigtop's title bar.".to_owned(),
+        false,
+    );
+}
+
+/// Tells what a widget's command noticed, as its configuration asks for.
+/// Several at once make one sound.
+pub fn announce(announcements: Vec<Announcement>) {
+    if announcements.iter().any(|a| a.sound) {
+        play_sound();
+    }
+    for announcement in announcements.into_iter().filter(|a| a.notify) {
+        // The sound is a setting of its own.
+        show(announcement.title, announcement.text, true);
+    }
+}
+
+/// Shows a notification without blocking the UI (the notification service
+/// may be slow or missing; errors are ignored). `silent` asks the desktop
+/// not to add its own sound.
+#[cfg(not(windows))]
+fn show(summary: String, body: String, silent: bool) {
     thread::spawn(move || {
-        let _ = notify_rust::Notification::new()
-            .appname("rigtop")
-            .summary(&summary)
-            .body("Update from the button in rigtop's title bar.")
-            .show();
+        let mut notification = notify_rust::Notification::new();
+        notification.appname("rigtop").summary(&summary).body(&body);
+        // On macOS notifications are silent unless they name a sound.
+        #[cfg(not(target_os = "macos"))]
+        if silent {
+            notification.hint(notify_rust::Hint::SuppressSound(true));
+        }
+        #[cfg(target_os = "macos")]
+        let _ = silent;
+        let _ = notification.show();
     });
 }
 
 #[cfg(windows)]
-pub fn send_release(_version: &str) {}
+fn show(summary: String, body: String, silent: bool) {
+    crate::tray::show(summary, body, silent);
+}
+
+/// Plays the sound the user chose for notifications, at the volume of the
+/// system's sounds.
+#[cfg(windows)]
+fn play_sound() {
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_SYSTEM};
+    // SAFETY: a constant string; Windows plays it in the background.
+    unsafe {
+        PlaySoundW(
+            windows_sys::w!("Notification.Default"),
+            std::ptr::null_mut(),
+            SND_ALIAS | SND_ASYNC | SND_SYSTEM,
+        );
+    }
+}
+
+/// Plays a short sound with the first player that is there and works.
+#[cfg(not(windows))]
+fn play_sound() {
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "macos")]
+    const PLAYERS: &[&[&str]] = &[&["afplay", "/System/Library/Sounds/Glass.aiff"]];
+    // The first one knows the desktop's sound theme.
+    #[cfg(not(target_os = "macos"))]
+    const PLAYERS: &[&[&str]] = &[
+        &["canberra-gtk-play", "-i", "complete"],
+        &[
+            "pw-play",
+            "/usr/share/sounds/freedesktop/stereo/complete.oga",
+        ],
+        &[
+            "paplay",
+            "/usr/share/sounds/freedesktop/stereo/complete.oga",
+        ],
+    ];
+    thread::spawn(|| {
+        for player in PLAYERS {
+            let played = Command::new(player[0])
+                .args(&player[1..])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            if played.is_ok_and(|status| status.success()) {
+                break;
+            }
+        }
+    });
+}
 
 #[cfg(test)]
 mod tests {

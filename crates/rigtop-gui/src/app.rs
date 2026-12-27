@@ -1138,8 +1138,17 @@ impl RigtopApp {
     }
 
     /// Applies everything the workers have sent since the last call, and
-    /// announces alerts that are new in the fresh snapshots.
+    /// announces alerts that are new in the fresh snapshots, and what the
+    /// widgets have to tell.
     fn drain_events(&mut self) {
+        let announcements: Vec<_> = self
+            .widgets
+            .iter()
+            .flat_map(rigtop_core::widget::Widget::take_announcements)
+            .collect();
+        if self.repaint.is_some() && !announcements.is_empty() {
+            notify::announce(announcements);
+        }
         for host in &mut self.hosts {
             if !host.drain() {
                 continue;

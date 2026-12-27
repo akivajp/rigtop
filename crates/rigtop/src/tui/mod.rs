@@ -269,6 +269,36 @@ pub fn run(
     result
 }
 
+/// Tells what widgets noticed: a notification of the terminal (OSC 9: iTerm2,
+/// kitty, WezTerm, Ghostty...; others ignore it) and the bell, which also
+/// reach the user's side of an SSH connection.
+fn announce(announcements: &[rigtop_core::widget::Announcement]) {
+    use std::io::Write;
+    if announcements.is_empty() {
+        return;
+    }
+    let mut out = stdout();
+    // Nothing to do about a terminal that is gone; drawing will notice.
+    let _ = out
+        .write_all(terminal_message(announcements).as_bytes())
+        .and_then(|()| out.flush());
+}
+
+/// The control sequences for `announcements`, whose texts are plain already.
+fn terminal_message(announcements: &[rigtop_core::widget::Announcement]) -> String {
+    let mut message: String = announcements
+        .iter()
+        .filter(|a| a.notify)
+        // Not the title first: some terminals take a number there for
+        // another command.
+        .map(|a| format!("\x1b]9;rigtop: {}: {}\x1b\\", a.title, a.text))
+        .collect();
+    if announcements.iter().any(|a| a.sound) {
+        message.push('\x07');
+    }
+    message
+}
+
 /// Screen-level state above the per-host apps.
 struct Screen {
     view: View,
@@ -381,6 +411,12 @@ fn event_loop(
                 dirty = true;
             }
         }
+        announce(
+            &widgets
+                .iter()
+                .flat_map(Widget::take_announcements)
+                .collect::<Vec<_>>(),
+        );
         screen.alert_log.refresh(hosts);
         // With one host there is no tab bar; its CPU box shows new alerts.
         let unread = screen.alert_log.log.unread();
@@ -990,6 +1026,21 @@ fn keep_process_view(index: usize, hosts: &mut [HostTui], reload: &mut Reload) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn announcements_go_to_the_terminal() {
+        let announcement = |notify, sound| rigtop_core::widget::Announcement {
+            title: "rigtop · 7a".to_owned(),
+            text: "your turn".to_owned(),
+            notify,
+            sound,
+        };
+        assert_eq!(
+            terminal_message(&[announcement(true, true), announcement(true, true)]),
+            "\x1b]9;rigtop: rigtop · 7a: your turn\x1b\\\x1b]9;rigtop: rigtop · 7a: your turn\x1b\\\x07"
+        );
+        assert_eq!(terminal_message(&[announcement(false, true)]), "\x07");
+    }
 
     fn screen() -> Screen {
         Screen {
