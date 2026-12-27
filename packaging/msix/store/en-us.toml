@@ -29,7 +29,7 @@ Also: panels you can resize, rearrange and hide; graphs from one minute to 24 ho
 
 rigtop sends no telemetry. The app is in English. It is free and open source (MIT or Apache 2.0).'''
 # "What's new in this version": rewrite for each release.
-release_notes = "Processes can be added up by program (G), and the process tree folds. A ! in front of the filter leaves processes out. A warning when much of the swap is in use, if you set a limit. On Linux hosts, :8080 in the filter finds what listens on that port. Settings are no longer lost when they are saved from two places at once or while an editor writes the file."
+release_notes = 'Notifications on Windows: for new alerts, and from widgets, with a sound if you like, e.g. when a job is done or a coding agent waits for your answer (off unless you turn it on for a widget). The process list shows which model an inference server serves, and on which port. New colors for people who cannot tell red from green: palette = "colorblind" under [appearance] in the configuration.'
 # 20 at most, 200 characters each.
 features = [
   "CPU load per core, clock, temperatures, fans and power",
