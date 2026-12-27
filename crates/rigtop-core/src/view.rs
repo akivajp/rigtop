@@ -928,6 +928,9 @@ pub fn process_details(
     if let Some(container) = &process.container {
         rows.push(("Container", container.clone()));
     }
+    if let Some(model) = crate::serving::served_models(&snapshot.processes).remove(&pid) {
+        rows.push(("Serves", model));
+    }
     if !process.state.is_empty() {
         rows.push(("State", process.state.clone()));
     }
@@ -1893,7 +1896,10 @@ pub fn overview_process_text(
     gpu: (Option<f32>, Option<u64>),
 ) -> String {
     match column {
-        OverviewProcessColumn::Command => process.command.clone(),
+        OverviewProcessColumn::Command => match crate::serving::served_model(process) {
+            Some(model) => format!("{model}  {}", process.command),
+            None => process.command.clone(),
+        },
         OverviewProcessColumn::User => process.user.clone(),
         OverviewProcessColumn::Cpu => format!("{:.1}", process.cpu_percent),
         OverviewProcessColumn::Memory => format::bytes(process.memory_bytes),

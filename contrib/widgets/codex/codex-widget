@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""rigtop widget (experimental): the usage limits of Codex, as its last reply
+reported them.
+
+Prints the JSON rows rigtop's [[widgets]] understand. Uses only the Python
+standard library, no network and no credentials: Codex writes the limits it
+gets from the server into the records of its sessions,
+$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl (undocumented). They change
+only when Codex is used on this machine, so older ones are marked "as of".
+
+Codex's files are internal and may change between versions; this script then
+shows a line saying that there is nothing to read.
+"""
+
+import argparse
+import glob
+import json
+import os
+import sys
+import time
+from datetime import datetime
+
+CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+# "remaining" (100% when unused) or "used".
+QUOTA_MODE = os.environ.get("RIGTOP_CODEX_QUOTA", "remaining")
+# How a window's reset is shown: "remaining" (the time until then, `4h23m`)
+# or "clock" (the time of day, `03:40`, with the weekday beyond a day).
+RESET_MODE = os.environ.get("RIGTOP_CODEX_RESET", "remaining")
+# Limits older than this are marked with the time they were read.
+STALE_SECS = 15 * 60
+# Only the end of the records changed last is read.
+RECENT_FILES = 10
+TAIL_BYTES = 512 * 1024
+# The limit of the plan; others are those of single models.
+MAIN_LIMIT = "codex"
+
+
+def row(value="", label="", **extra):
+    return {"label": label, "value": value, **extra}
+
+
+def recent_records():
+    """The session records written to last, newest first."""
+    found = []
+    pattern = os.path.join(glob.escape(CODEX_HOME), "sessions", "*", "*", "*", "rollout-*.jsonl")
+    for path in glob.iglob(pattern):
+        try:
+            found.append((os.path.getmtime(path), path))
+        except OSError:
+            continue
+    return [path for _, path in sorted(found, reverse=True)[:RECENT_FILES]]
+
+
+def tail_lines(path):
+    """The complete lines at the end of a file."""
+    try:
+        with open(path, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - TAIL_BYTES))
+            tail = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return []
+    lines = tail.split("\n")
+    return lines[1:] if size > TAIL_BYTES else lines
+
+
+def number(value):
+    """`value` if it is a number, else None (JSON's true is not one)."""
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return value if ok else None
+
+
+def read_limits():
+    """The newest limits by their id: {id: (when read, limits)}. A model may
+    have a limit of its own next to the plan's."""
+    newest = {}
+    for path in recent_records():
+        for line in tail_lines(path):
+            if '"rate_limits"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+                limits = entry["payload"]["rate_limits"]
+                stamp = entry["timestamp"].replace("Z", "+00:00")
+                read = datetime.fromisoformat(stamp).timestamp()
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if not isinstance(limits, dict):
+                continue
+            key = str(limits.get("limit_id") or MAIN_LIMIT)
+            if key not in newest or read > newest[key][0]:
+                newest[key] = (read, limits)
+    return newest
+
+
+def window_name(minutes, fallback):
+    """`5h`, `week`, or whatever length the server chose for the window."""
+    if not minutes:
+        return fallback
+    minutes = int(minutes)
+    if minutes == 7 * 24 * 60:
+        return "week"
+    if minutes % (24 * 60) == 0:
+        return f"{minutes // (24 * 60)}d"
+    if minutes % 60 == 0:
+        return f"{minutes // 60}h"
+    return f"{minutes}m"
+
+
+def clock_text(epoch, now):
+    form = "%H:%M" if abs(epoch - now) < 24 * 3600 else "%a %H:%M"
+    return datetime.fromtimestamp(epoch).strftime(form)
+
+
+def remaining_text(secs):
+    """`23m`, `4h23m`, and from a day on `6d15h`; rounded up."""
+    hours, minutes = divmod(max(1, -(-int(secs) // 60)), 60)
+    if hours >= 24:
+        return f"{hours // 24}d{hours % 24:02d}h"
+    return f"{hours}h{minutes:02d}m" if hours else f"{minutes}m"
+
+
+def window_row(window, fallback, indent, now):
+    """A usage window as a gauge, or None when the record has none."""
+    if not isinstance(window, dict):
+        return None
+    used = number(window.get("used_percent"))
+    if used is None:
+        return None
+    label = indent + window_name(number(window.get("window_minutes")), fallback)
+    resets = number(window.get("resets_at"))
+    if resets and resets <= now:
+        # It has rolled over since; how much is used again is not known.
+        return row("reset (no newer data)", label=label, level="dim")
+    left = 100 - used
+    level = "bad" if left <= 10 else "warn" if left <= 30 else "ok"
+    extra, when = {}, ""
+    if resets:
+        until, clock = remaining_text(resets - now), clock_text(resets, now)
+        when = f" · {clock if RESET_MODE == 'clock' else until}"
+        extra["hint"] = f"resets in {until}, {datetime.fromtimestamp(resets):%a %Y-%m-%d %H:%M}"
+    if QUOTA_MODE == "used":
+        shown, text = used, f"{used:.0f}% used{when}"
+    else:
+        # The bar shows what is left: full is good, so it takes the level's color.
+        shown, text = left, f"{max(0, left):.0f}% left{when}"
+        extra["gauge_style"] = "level"
+    return row(text, label=label, gauge=max(0.0, min(1.0, shown / 100)), level=level, **extra)
+
+
+def limit_rows(now):
+    newest = read_limits()
+    rows = []
+    # The plan's own limit first, without a name unless there are others.
+    for key in sorted(newest, key=lambda k: (k != MAIN_LIMIT, k)):
+        read, limits = newest[key]
+        resets = [
+            number(limits[name].get("resets_at")) or now + 1
+            for name in ("primary", "secondary")
+            if isinstance(limits.get(name), dict)
+        ]
+        # A model's limit that has reset since says nothing any more.
+        if key != MAIN_LIMIT and all(at <= now for at in resets):
+            continue
+        indent = "" if key == MAIN_LIMIT else " "
+        windows = [
+            window_row(limits.get("primary"), "short", indent, now),
+            window_row(limits.get("secondary"), "long", indent, now),
+        ]
+        windows = [w for w in windows if w]
+        if not windows:
+            continue
+        if key != MAIN_LIMIT:
+            name = str(limits.get("limit_name") or key)
+            rows.append(row(name, heading=True, level="normal"))
+        rows += windows
+        if now - read > STALE_SECS:
+            rows.append(row(f"as of {clock_text(read, now)}", level="dim"))
+    return rows or [row("no usage limits recorded by Codex", level="dim")]
+
+
+def main():
+    argparse.ArgumentParser(
+        description="Prints Codex's usage limits as rows for a rigtop widget.",
+        epilog="Settings: CODEX_HOME, RIGTOP_CODEX_QUOTA=used, RIGTOP_CODEX_RESET=clock.",
+    ).parse_args()
+    json.dump({"rows": limit_rows(time.time())}, sys.stdout, ensure_ascii=False)
+    print()
+
+
+if __name__ == "__main__":
+    main()

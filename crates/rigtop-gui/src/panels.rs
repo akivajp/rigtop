@@ -1827,6 +1827,9 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
     let mut fold = None;
     // Rows are computed once per frame; the closures below only read them.
     let rows = state.process_rows();
+    let models = state.snapshot.as_ref().map_or_else(Default::default, |s| {
+        rigtop_core::serving::served_models(&s.processes)
+    });
     let sort = state.shown_sort();
     // The row of the selected process, or of the one it is folded under.
     let selected = state
@@ -1891,7 +1894,13 @@ fn processes(ui: &mut Ui, state: &mut GuiState) {
                                 }
                                 name
                             }
-                            "Command" => ui.label(dim(&p.command)),
+                            "Command" => {
+                                // What an inference server serves.
+                                if let Some(model) = models.get(&p.pid) {
+                                    ui.label(colored(model, widgets::GPU_TITLE));
+                                }
+                                ui.label(dim(&p.command))
+                            }
                             "Thr" => ui.label(count_text(usage.threads)),
                             "User" => ui.label(&p.user),
                             "Container" => ui.add(

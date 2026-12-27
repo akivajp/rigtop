@@ -2403,6 +2403,7 @@ fn draw_processes(
         index.map_or(0, |i| column_rects[i].width as usize)
     };
     let cut = |column: ProcColumn, text: &str| format::truncate(text, width_of(column));
+    let models = rigtop_core::serving::served_models(&snapshot.processes);
 
     let table_rows: Vec<Row> = rows
         .iter()
@@ -2443,7 +2444,19 @@ fn draw_processes(
                             colored(stopped, WARN),
                         ]))
                     }
-                    ProcColumn::Command => Cell::from(dim(cut(ProcColumn::Command, &p.command))),
+                    ProcColumn::Command => {
+                        // What an inference server serves, before its command.
+                        let model = models
+                            .get(&p.pid)
+                            .map(|model| cut(ProcColumn::Command, &format!("{model}  ")))
+                            .unwrap_or_default();
+                        let model = colored(model, GPU_TITLE);
+                        let room = width_of(ProcColumn::Command).saturating_sub(model.width());
+                        Cell::from(Line::from(vec![
+                            model,
+                            dim(format::truncate(&p.command, room)),
+                        ]))
+                    }
                     ProcColumn::Threads => {
                         Cell::from(usage.threads.map_or(String::new(), |t| t.to_string()))
                     }

@@ -31,6 +31,7 @@ pub mod package;
 pub mod public_ip;
 pub mod redact;
 pub mod remote;
+pub mod serving;
 pub mod smart;
 pub mod snapshot;
 pub mod snooze;
