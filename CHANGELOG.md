@@ -7,6 +7,8 @@ include breaking changes).
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-27
+
 ### Added
 
 - Processes added up by program, i.e. by name (`G` in the TUI, "by program" in
@@ -1015,7 +1017,8 @@ First release.
 - Windows support (CPU, memory, processes, network with link speeds, drives,
   NVIDIA GPUs; temperatures, fans and CPU power are not available yet)
 
-[Unreleased]: https://github.com/akivajp/rigtop/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/akivajp/rigtop/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/akivajp/rigtop/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/akivajp/rigtop/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/akivajp/rigtop/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/akivajp/rigtop/compare/v0.36.2...v0.37.0
