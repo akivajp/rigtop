@@ -360,6 +360,7 @@ sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=powercap
 
 Linux との違い:
 
+- `rigtop` は [Windows Terminal](https://aka.ms/terminal)（Windows 11 の既定）で動かしてください。以前からあるコンソールのウィンドウを日本語のフォントで使うと、罫線や記号が全角の幅で描かれ、画面が崩れます。
 - CPU 使用率、メモリ、プロセス、ネットワーク（リンク速度を含む）、ドライブの容量とドライブごとの I/O、NVIDIA の GPU（ドライバ付属の `nvml.dll` 経由）は、追加のソフトなしで表示できます。
 - 温度・ファン・CPU の消費電力・ドライブの健康状態（摩耗・予備領域・温度）は、Windows に標準で入っていないハードウェア用のドライバが必要です。[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) が動いていればそこから読み取ります（下記）。動いていなければ Windows 自身が出す値だけを表示するので、多くの環境では何も出ません。ドライブはディスクの管理と同じ番号で `disk0`、`disk1`… と表示します。
 - ロードアベレージとディスクの使用率（busy %）はありません。

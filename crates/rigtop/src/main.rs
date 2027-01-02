@@ -149,10 +149,17 @@ fn error_text(err: &anyhow::Error) -> String {
 }
 
 /// Whether the terminal UI has a terminal to draw on and to read keys from
-/// (which may be another one than stdin, as under `xargs`).
+/// (which may be another one than stdin, as under `xargs` or after a pipe).
 fn has_terminal() -> bool {
+    // What the keys are read from, whatever stdin is.
+    let keyboard = if cfg!(windows) { "CONIN$" } else { "/dev/tty" };
     io::stdout().is_terminal()
-        && (io::stdin().is_terminal() || (cfg!(unix) && std::fs::File::open("/dev/tty").is_ok()))
+        && (io::stdin().is_terminal()
+            || std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(keyboard)
+                .is_ok())
 }
 
 fn run() -> Result<()> {

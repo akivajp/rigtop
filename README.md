@@ -347,6 +347,7 @@ Both `rigtop` and `rigtop-gui` run on Windows (see [Installation](#installation)
 
 What differs from Linux:
 
+- Run `rigtop` in [Windows Terminal](https://aka.ms/terminal) (the default on Windows 11). In the older console window with a Japanese font, lines and symbols are drawn twice as wide and the screen breaks up.
 - CPU load, memory, processes, network (with link speeds), drive capacity and per-drive I/O, and NVIDIA GPUs (via `nvml.dll` from the driver) work without extra software.
 - Temperatures, fans, CPU power and drive health (wear, spare capacity, temperature) need hardware drivers that Windows does not ship. rigtop reads them from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) when it is running (see below); otherwise only what Windows itself reports is shown, which is often nothing. Drives are named `disk0`, `disk1`... as in Disk Management.
 - There is no load average and no disk busy percentage.
