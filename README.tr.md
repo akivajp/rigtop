@@ -341,6 +341,7 @@ Hem `rigtop` hem de `rigtop-gui` Windows'ta çalışır (bkz. [Kurulum](#kurulum
 
 Linux'tan farklı olanlar:
 
+- `rigtop`'u [Windows Terminal](https://aka.ms/terminal)'da çalıştırın (Windows 11'de varsayılan). Eski konsol penceresinde Japonca bir yazı tipiyle çizgiler ve simgeler iki kat geniş çizilir ve ekran bozulur.
 - CPU yükü, bellek, işlemler, ağ (bağlantı hızlarıyla), sürücü kapasitesi ve sürücü başına G/Ç ile NVIDIA GPU'lar (sürücüden `nvml.dll` aracılığıyla) ek yazılım olmadan çalışır.
 - Sıcaklıklar, fanlar, CPU gücü ve sürücü sağlığı (aşınma, yedek kapasite, sıcaklık) Windows'un birlikte göndermediği donanım sürücülerini gerektirir. rigtop bunları çalışır durumdayken [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)'den okur (aşağıya bakın); aksi takdirde yalnızca Windows'un kendi bildirdiği değerler gösterilir ki bu da genellikle hiçbir şeydir. Sürücüler Disk Yönetimi'ndeki gibi `disk0`, `disk1`... olarak adlandırılır.
 - Yük ortalaması (load average) ve disk meşguliyet yüzdesi yoktur.

@@ -7,6 +7,8 @@ include breaking changes).
 
 ## [Unreleased]
 
+## [0.42.0] - 2027-01-03
+
 ### Added
 
 - TUI: while typing a filter, `Ctrl+W` deletes a word, `Ctrl+U` everything,
@@ -1084,7 +1086,8 @@ First release.
 - Windows support (CPU, memory, processes, network with link speeds, drives,
   NVIDIA GPUs; temperatures, fans and CPU power are not available yet)
 
-[Unreleased]: https://github.com/akivajp/rigtop/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/akivajp/rigtop/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/akivajp/rigtop/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/akivajp/rigtop/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/akivajp/rigtop/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/akivajp/rigtop/compare/v0.38.0...v0.39.0

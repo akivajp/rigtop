@@ -29,7 +29,7 @@ Also: panels you can resize, rearrange and hide; graphs from one minute to 24 ho
 
 rigtop sends no telemetry. The app is in English. It is free and open source (MIT or Apache 2.0).'''
 # "What's new in this version": rewrite for each release.
-release_notes = 'Notifications on Windows: for new alerts, and from widgets, with a sound if you like, e.g. when a job is done or a coding agent waits for your answer (off unless you turn it on for a widget). The process list shows which model an inference server serves, and on which port. New colors for people who cannot tell red from green: palette = "colorblind" under [appearance] in the configuration.'
+release_notes = 'More secrets in the command lines of processes are hidden, such as tokens in URLs. A widget whose command sends data that does not fit now says what is wrong. In the terminal version: the screen fits narrow terminals, keys and clicks no longer reach the process list by mistake, and long messages are shown in full.'
 # 20 at most, 200 characters each.
 features = [
   "CPU load per core, clock, temperatures, fans and power",

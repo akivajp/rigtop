@@ -17,7 +17,7 @@ anyhow = "1.0.104"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-concatenated", "tzdb-bundle-platform"] }
 clap = { version = "4.6.7", features = ["derive"] }
 ratatui = "0.30.2"
-rigtop-core = { version = "0.41.0", path = "../rigtop-core" }
+rigtop-core = { version = "0.42.0", path = "../rigtop-core" }
 serde_json = "1.0.154"
 
 [dev-dependencies]
