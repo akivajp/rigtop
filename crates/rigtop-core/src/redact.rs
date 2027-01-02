@@ -1,7 +1,8 @@
 //! Hides secrets in process command lines before they are shown or sent to
 //! a viewer: API keys and tokens passed as arguments (`--api-key sk-…`,
-//! `--hf-token=…`, `HF_TOKEN=… cmd`), passwords in URLs
-//! (`postgres://user:pw@host`) and authorization headers.
+//! `--hf-token=…`, `HF_TOKEN=… cmd`), passwords and tokens in URLs
+//! (`postgres://user:pw@host`, `https://host/?token=…`), fields of JSON
+//! arguments (`{"password":"…"}`) and authorization headers.
 //!
 //! This runs where the processes are read, so a remote host's secrets do
 //! not travel over SSH either. It is a best effort: a secret passed under
@@ -34,7 +35,7 @@ pub fn redact_args<S: AsRef<str>>(args: &[S]) -> Vec<Cow<'_, str>> {
         } else if let Some(header) = redact_header(arg) {
             out.push(Cow::Owned(header));
         } else {
-            out.push(redact_url_password(arg));
+            out.push(redact_within(arg));
         }
     }
     out
@@ -67,8 +68,23 @@ fn is_secret_name(name: &str) -> bool {
         "apikey",
         "credential",
         "credentials",
+        "pw",
     ];
-    parts.iter().any(|p| SECRET_WORDS.contains(p))
+    // Written as one word: PGPASSWORD, apiToken, secretKey.
+    const SECRET_ENDINGS: &[&str] = &[
+        "password",
+        "passwd",
+        "passphrase",
+        "token",
+        "secret",
+        "apikey",
+        "accesskey",
+        "secretkey",
+        "privatekey",
+    ];
+    parts
+        .iter()
+        .any(|p| SECRET_WORDS.contains(p) || SECRET_ENDINGS.iter().any(|end| p.ends_with(end)))
         || parts
             .windows(2)
             .any(|w| w[1] == "key" && matches!(w[0], "api" | "access" | "auth" | "private"))
@@ -92,6 +108,131 @@ fn redact_header(arg: &str) -> Option<String> {
         "authorization" | "proxy-authorization" | "cookie" | "x-api-key" | "api-key"
     ) || lower.ends_with("-token");
     secret.then(|| format!("{name}: {REDACTED}"))
+}
+
+/// The argument with the secrets inside it hidden: passwords and query
+/// parameters of URLs, and fields of JSON.
+fn redact_within(arg: &str) -> Cow<'_, str> {
+    let mut out = redact_url_password(arg);
+    for redact in [redact_query, redact_json] {
+        if let Some(redacted) = redact(&out) {
+            out = Cow::Owned(redacted);
+        }
+    }
+    out
+}
+
+/// `text` with the values of secret parameters after a `?` hidden
+/// (`https://host/?token=…&page=2`), if there are any.
+fn redact_query(text: &str) -> Option<String> {
+    // Where a value ends, also in a URL quoted inside a longer argument.
+    const END: [char; 8] = ['&', '#', '"', '\'', '<', '>', ' ', '\n'];
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut at = text.find('?')?;
+    // `at` is the '?' or '&' before a parameter.
+    loop {
+        let start = at + 1;
+        let end = text[start..].find(END).map_or(text.len(), |i| start + i);
+        if let Some((name, value)) = text[start..end].split_once('=')
+            && !value.is_empty()
+            && is_secret_parameter(name)
+        {
+            out.push_str(&text[copied..end - value.len()]);
+            out.push_str(REDACTED);
+            copied = end;
+        }
+        // The next parameter, or the query of another URL.
+        at = if text[end..].starts_with('&') {
+            end
+        } else if let Some(i) = text[end..].find('?') {
+            end + i
+        } else {
+            break;
+        };
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.push_str(&text[copied..]);
+    Some(out)
+}
+
+/// Whether a URL's query parameter carries a secret. A bare `key` or `sig`
+/// does there (API keys, signed links), unlike among options.
+fn is_secret_parameter(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(lower.as_str(), "key" | "sig")
+        || lower.ends_with("signature")
+        || is_secret_name(&lower)
+}
+
+/// `text` with the string and number values of secret fields hidden
+/// (`{"password": "…"}`, also in single quotes), if there are any.
+fn redact_json(text: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut at = 0;
+    while let Some(i) = text[at..].find(['"', '\'']) {
+        let open = at + i;
+        let quote = &text[open..=open];
+        let Some(close) = string_end(text, open + 1, quote) else {
+            // Not the start of a string (an apostrophe).
+            at = open + 1;
+            continue;
+        };
+        let after = text[close + 1..].trim_start();
+        let Some(value) = after.strip_prefix(':').map(str::trim_start) else {
+            // Perhaps the quote that opens the next string.
+            at = open + 1;
+            continue;
+        };
+        at = close + 1;
+        if !is_secret_name(&text[open + 1..close]) {
+            continue;
+        }
+        let start = text.len() - value.len();
+        let (from, to) = match value.chars().next() {
+            Some(c @ ('"' | '\'')) => {
+                let mut buffer = [0; 4];
+                let from = start + 1;
+                // Cut off: the rest is the value.
+                let to = string_end(text, from, c.encode_utf8(&mut buffer));
+                (from, to.unwrap_or(text.len()))
+            }
+            Some(c) if c.is_ascii_digit() || c == '-' => {
+                let len = value.find([',', '}', ' ', '\n']).unwrap_or(value.len());
+                (start, start + len)
+            }
+            _ => continue,
+        };
+        out.push_str(&text[copied..from]);
+        out.push_str(REDACTED);
+        copied = to;
+        // Behind the closing quote, which opens nothing.
+        at = (to + 1).min(text.len());
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.push_str(&text[copied..]);
+    Some(out)
+}
+
+/// Where the string that starts at `from` is closed by `quote` (one
+/// character), past escaped ones.
+fn string_end(text: &str, from: usize, quote: &str) -> Option<usize> {
+    let mut escaped = false;
+    for (i, c) in text[from..].char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if quote.starts_with(c) {
+            return Some(from + i);
+        }
+    }
+    None
 }
 
 /// The argument with the password of any `scheme://user:password@host` in
@@ -161,6 +302,76 @@ mod tests {
             redact("env HF_TOKEN=hf_abc OPENAI_API_KEY=sk PATH=/bin python x.py"),
             "env HF_TOKEN=[redacted] OPENAI_API_KEY=[redacted] PATH=/bin python x.py"
         );
+    }
+
+    #[test]
+    fn hides_names_written_as_one_word() {
+        assert_eq!(
+            redact("env PGPASSWORD=a apiToken=b psql --pw c --secretKey=d --openaiApiKey e"),
+            "env PGPASSWORD=[redacted] apiToken=[redacted] psql --pw [redacted] \
+             --secretKey=[redacted] --openaiApiKey [redacted]"
+        );
+    }
+
+    #[test]
+    fn hides_query_parameters_of_urls() {
+        assert_eq!(
+            redact("open https://x/y?token=a&page=1 localhost:8888/lab?a=1&access_token=b#top"),
+            "open https://x/y?token=[redacted]&page=1 \
+             localhost:8888/lab?a=1&access_token=[redacted]#top"
+        );
+        assert_eq!(
+            redact("get --url=https://x/?key=a https://s3/o?X-Amz-Signature=b&X-Amz-Expires=60"),
+            "get --url=https://x/?key=[redacted] \
+             https://s3/o?X-Amz-Signature=[redacted]&X-Amz-Expires=60"
+        );
+        // Both parts of one URL, and URLs inside a longer argument.
+        let args = ["curl 'https://u:p@x/?a=b&password=c' https://y/?q=1 'http://z?sig=d'"];
+        assert_eq!(
+            redact_args(&args),
+            [
+                "curl 'https://u:[redacted]@x/?a=b&password=[redacted]' https://y/?q=1 \
+                 'http://z?sig=[redacted]'"
+            ]
+        );
+        for line in [
+            "open https://x/y?page=1&sort_key=name&token=",
+            "what? a&b ?",
+            "find -name ?.rs",
+        ] {
+            assert_eq!(redact(line), line);
+        }
+    }
+
+    #[test]
+    fn hides_fields_of_json_arguments() {
+        let one = |arg: &str| redact_args(&[arg])[0].clone().into_owned();
+        assert_eq!(
+            one(r#"{"user":"u","password":"a\"b","port":5432,"api_key" : "c"}"#),
+            r#"{"user":"u","password":"[redacted]","port":5432,"api_key" : "[redacted]"}"#
+        );
+        assert_eq!(
+            one(r#"--data={"login":{"pwd":1234}, "note":"it's"}"#),
+            r#"--data={"login":{"pwd":[redacted]}, "note":"it's"}"#
+        );
+        // A Python dictionary, a shell line with JSON, and one cut off.
+        assert_eq!(
+            one("{'token': 'x', 'n': 1}"),
+            "{'token': '[redacted]', 'n': 1}"
+        );
+        assert_eq!(
+            one(r#"curl -d '{"token":"x"}' https://h"#),
+            r#"curl -d '{"token":"[redacted]"}' https://h"#
+        );
+        assert_eq!(one(r#"{"secret":"abc"#), r#"{"secret":"[redacted]"#);
+        for arg in [
+            r#"{"tokens":5,"password":null,"token_file":"/run/t","secret":{"name":"db"}}"#,
+            r#"print("token", 'x')"#,
+            "it's",
+            "パスワード: \"なし\"",
+        ] {
+            assert_eq!(one(arg), arg);
+        }
     }
 
     #[test]

@@ -11,10 +11,18 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use rigtop_core::snooze::{SnoozeFor, Snoozes};
-use rigtop_core::view::{Alert, AlertChange, AlertLog, Severity, alerts_with, event_time};
+use rigtop_core::view::{
+    Alert, AlertChange, AlertLog, Severity, alert_key, alerts_with, event_time,
+};
 
 use super::HostTui;
 use super::ui::{BAD, WARN, colored, dim, panel};
+
+/// Share of the window's lines the alerts of now may take from the history.
+const NOW_SHARE_PERCENT: usize = 60;
+
+/// Events moved per step of the mouse wheel.
+const WHEEL_STEP: usize = 3;
 
 /// An alert a host has now, and its snooze: `None` when not snoozed,
 /// `Some(None)` until it clears, `Some(Some(ms))` until then.
@@ -36,6 +44,11 @@ pub struct AlertLogView {
     current: Vec<CurrentAlert>,
     /// The alert of `current` that `z` snoozes.
     cursor: usize,
+    /// Its host and [`alert_key`], to stay on it when others come and go.
+    /// `None` until one is picked.
+    picked: Option<(String, String)>,
+    /// Alerts of `current` scrolled past.
+    now_scroll: usize,
     /// What the last `z` did.
     note: Option<String>,
 }
@@ -98,7 +111,41 @@ impl AlertLogView {
                 });
             }
         }
+        self.follow_picked();
+    }
+
+    /// Puts the cursor back on the alert picked, after `current` changed.
+    fn follow_picked(&mut self) {
+        let is_picked = |item: &CurrentAlert| {
+            self.picked
+                .as_ref()
+                .is_some_and(|(host, key)| item.host == *host && alert_key(&item.alert) == *key)
+        };
+        // Two alerts may look the same: stay where it is right already.
+        if !self.current.get(self.cursor).is_some_and(is_picked)
+            && let Some(index) = self.current.iter().position(is_picked)
+        {
+            self.cursor = index;
+        }
         self.cursor = self.cursor.min(self.current.len().saturating_sub(1));
+    }
+
+    /// Moves the cursor to the alert at `index`.
+    fn pick(&mut self, index: usize) {
+        self.cursor = index.min(self.current.len().saturating_sub(1));
+        self.picked = self
+            .current
+            .get(self.cursor)
+            .map(|item| (item.host.clone(), alert_key(&item.alert)));
+    }
+
+    /// Scrolls the history with the mouse wheel.
+    pub fn wheel(&mut self, down: bool) {
+        self.scroll = if down {
+            (self.scroll + WHEEL_STEP).min(self.log.events().count().saturating_sub(1))
+        } else {
+            self.scroll.saturating_sub(WHEEL_STEP)
+        };
     }
 
     /// Opens the window.
@@ -116,11 +163,12 @@ impl AlertLogView {
         let last = self.log.events().count().saturating_sub(1);
         match key.code {
             KeyCode::Char('a') | KeyCode::Char('q') | KeyCode::Esc => self.open = false,
-            KeyCode::Down => {
-                self.cursor = (self.cursor + 1).min(self.current.len().saturating_sub(1));
+            KeyCode::Down => self.pick(self.cursor + 1),
+            KeyCode::Up => self.pick(self.cursor.saturating_sub(1)),
+            KeyCode::Char('z') => {
+                self.pick(self.cursor);
+                self.cycle_snooze();
             }
-            KeyCode::Up => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Char('z') => self.cycle_snooze(),
             KeyCode::PageDown => self.scroll = (self.scroll + 10).min(last),
             KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(10),
             KeyCode::Home => self.scroll = 0,
@@ -191,14 +239,32 @@ impl AlertLogView {
             .title_top(Line::from(dim(format!(" {} events ", events.len()))).right_aligned())
             .title_bottom(Line::from(dim(help)));
         let now = SystemTime::now();
-        let mut lines = vec![Line::from(Span::styled(
-            "Now",
-            Style::default().fg(Color::White),
-        ))];
+        // Without the borders and the two headings. The history keeps some
+        // lines of its own, and what it does not need is for the alerts.
+        let room = usize::from(height).saturating_sub(4);
+        let now_room = (room * NOW_SHARE_PERCENT / 100)
+            .max(room.saturating_sub(events.len()))
+            .max(1);
+        // Scrolled as far as it takes to see the one picked.
+        let last_start = self.current.len().saturating_sub(now_room);
+        self.now_scroll = self
+            .now_scroll
+            .clamp((self.cursor + 1).saturating_sub(now_room), self.cursor)
+            .min(last_start);
+        let below = last_start - self.now_scroll;
+        let mut heading = vec![Span::styled("Now", Style::default().fg(Color::White))];
+        if self.now_scroll > 0 {
+            heading.push(dim(format!("  ↑ {} more", self.now_scroll)));
+        }
+        if below > 0 {
+            heading.push(dim(format!("  ↓ {below} more")));
+        }
+        let mut lines = vec![Line::from(heading)];
         if self.current.is_empty() {
             lines.push(Line::from(dim("  No alerts.")));
         }
-        for (i, item) in self.current.iter().enumerate() {
+        let shown = self.current.iter().enumerate();
+        for (i, item) in shown.skip(self.now_scroll).take(now_room) {
             let marker = if i == self.cursor { "› " } else { "  " };
             let text = match item.snoozed {
                 None => colored(item.alert.text.clone(), severity_color(item.alert.severity)),
@@ -327,6 +393,108 @@ mod tests {
         assert_eq!(until(&view), None);
         // The first alert was never touched.
         assert_eq!(view.snoozes.entries().len(), 0);
+    }
+
+    /// `count` alerts of one host, with as many events in the history.
+    fn many(count: usize) -> AlertLogView {
+        let mut view = AlertLogView::default();
+        let alerts: Vec<Alert> = (0..count)
+            .map(|i| {
+                let letter = char::from(b'a' + (i % 26) as u8);
+                let text = format!("systemd: {letter}{}.service failed", "x".repeat(i / 26));
+                alert(&text, Severity::Warning)
+            })
+            .collect();
+        view.log.update("nas", &alerts, 1_000);
+        view.current = alerts
+            .into_iter()
+            .map(|alert| CurrentAlert {
+                host: "nas".to_owned(),
+                alert,
+                snoozed: None,
+            })
+            .collect();
+        view
+    }
+
+    fn render(view: &mut AlertLogView, width: u16, height: u16) -> String {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| view.draw(f, f.area())).unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn the_picked_alert_and_the_history_stay_in_sight() {
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        for height in [10, 23, 39] {
+            let mut view = many(40);
+            view.show();
+            let screen = render(&mut view, 80, height);
+            assert!(screen.contains("History, newest first:"), "{screen}");
+            let now = |screen: &str| {
+                screen
+                    .lines()
+                    .find(|l| l.contains("Now"))
+                    .unwrap()
+                    .to_owned()
+            };
+            assert!(now(&screen).contains("↓ "), "there are more: {screen}");
+            let history = |screen: &str| {
+                let lines: Vec<&str> = screen.lines().collect();
+                let at = lines.iter().position(|l| l.contains("History")).unwrap();
+                lines[at..].iter().filter(|l| l.contains("nas")).count()
+            };
+            assert!(history(&screen) >= 1, "{screen}");
+            for i in 0..40 {
+                let screen = render(&mut view, 80, height);
+                let marked = screen.lines().find(|l| l.contains('›'));
+                let name = &view.current[i].alert.text;
+                assert!(marked.is_some_and(|l| l.contains(name)), "{i}: {screen}");
+                view.handle_key(key(KeyCode::Down));
+            }
+            let screen = render(&mut view, 80, height);
+            let now = now(&screen);
+            assert!(now.contains("↑ ") && !now.contains("↓ "), "{screen}");
+            // And back up again.
+            for _ in 0..40 {
+                view.handle_key(key(KeyCode::Up));
+            }
+            assert!(render(&mut view, 80, height).contains("›"));
+        }
+        // Everything fits: nothing to say about more.
+        let mut view = many(3);
+        let screen = render(&mut view, 80, 23);
+        assert!(!screen.contains(" more"), "{screen}");
+        // Room the history does not need goes to the alerts.
+        let mut view = many(17);
+        view.log = AlertLog::default();
+        let screen = render(&mut view, 80, 23);
+        assert!(!screen.contains(" more"), "{screen}");
+        for (width, height) in [(1, 1), (30, 4), (30, 6)] {
+            render(&mut many(40), width, height);
+        }
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_alert() {
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut view = many(5);
+        view.show();
+        view.handle_key(key(KeyCode::Down));
+        view.handle_key(key(KeyCode::Down));
+        let text = view.current[2].alert.text.clone();
+        // An earlier one clears before `z` is pressed.
+        view.current.remove(0);
+        view.follow_picked();
+        view.handle_key(key(KeyCode::Char('z')));
+        let snoozed = view.snoozes.entries();
+        assert_eq!(snoozed.len(), 1);
+        assert_eq!(view.current[view.cursor].alert.text, text);
+        // The picked one itself clears: the cursor stays in the list.
+        view.current.truncate(1);
+        view.follow_picked();
+        assert_eq!(view.cursor, 0);
     }
 
     #[test]

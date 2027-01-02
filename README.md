@@ -142,14 +142,14 @@ From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options
 
 | Key | Action |
 |---|---|
-| `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a process |
+| `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a process; until you do, and again after `Home`, the top row stays the selected one as the list changes |
 | `←` `→` / `r` | change the sort column / reverse the order |
-| `/` | filter by name, command, user, container or pid, or by [port](#listening-ports) as in `:8080`; `!firefox` leaves out what `firefox` would find (`Enter` keeps it, `Esc` clears it) |
+| `/` | filter by name, command, user, container or pid, or by [port](#listening-ports) as in `:8080`; `!firefox` leaves out what `firefox` would find (`Enter` keeps it, `Esc` clears it; while typing, `Ctrl+W` deletes a word, `Ctrl+U` everything, and `↑` `↓` select) |
 | `e` | tree view: processes under their parents, siblings in the sort order (a filter keeps the parents of what it finds) |
 | `Space` / `E` | in the tree, fold or unfold the selected process / all of them. A folded one is marked `▸ name +3` and shows what it and the 3 processes under it use together, also when sorting; `k`, `p`, `[` and the like still reach only that process itself. `E` leaves the first process (pid 1) open. A filter shows the tree unfolded, and folds last until rigtop quits |
 | `t` | show or hide kernel threads |
 | `v` | show or hide boxes of the host view: `m` memory, `g` GPU, `s` storage, `n` network, `p` processes (saved as `[tui] hidden_panels`), and `w` the widget column; the others take the room |
-| `Enter` | details of the selected process: its parents, user, container, start time, usage, [listening ports](#listening-ports) and whole command line (`Enter` or `Esc` closes) |
+| `Enter` | details of the selected process: its parents, user, container, start time, usage, [listening ports](#listening-ports) and whole command line (`PgUp` `PgDn` scroll when it does not fit, `Enter` or `Esc` closes) |
 | `x` | tell me when the selected process exits (e.g. a training run): in the alert history (`a`), the status line and the terminal bell. Remote hosts need rigtop 0.19 or later |
 | `k` / `K` | send SIGTERM / SIGKILL to the selected process (asks first) |
 | `p` | pause the selected process (SIGSTOP, asks first), or resume it (SIGCONT) if paused; paused ones are marked `stopped` (Linux, macOS; remote hosts need rigtop 0.22 or later) |
@@ -161,7 +161,7 @@ From a checkout: `cargo run --release -p rigtop` (or `rigtop-gui`), with options
 | `+` / `-` | slower / faster updates, until rigtop quits (`[sampling] interval` in the [configuration](#configuration) sets the usual pace) |
 | `U` | update this machine's rigtop to a new release, when the title says one is out (asks first; runs after a restart) |
 | `u` | update rigtop on this remote host to your version, when it runs an older one (asks first) |
-| `a` | alerts: every host's alerts now, and their history as they appeared and cleared, kept between runs. `↑` `↓` pick an alert of now and `z` snoozes it for 1 hour, 1 day, until it clears, or no longer (each press goes one further); `PgUp` `PgDn` scroll the history; `a` or `Esc` closes. New ones are counted in the tab bar, or in the CPU box title with one host |
+| `a` | alerts: every host's alerts now, and their history as they appeared and cleared, kept between runs. `↑` `↓` pick an alert of now and `z` snoozes it for 1 hour, 1 day, until it clears, or no longer (each press goes one further); `PgUp` `PgDn` or the wheel scroll the history; `a` or `Esc` closes. New ones are counted in the tab bar, or in the CPU box title with one host |
 | `g` | time the graphs cover: fit to the width (one sample per dot), or the last 1, 5, 15 minutes, 1, 6 or 24 hours (beyond an hour from per-minute averages) |
 | `?` / `F1` | list the keys that work on the screen shown (any key closes it) |
 | `q` | quit |
@@ -209,7 +209,7 @@ The command prints plain text (one row per line) or JSON rows, every field optio
 ]}
 ```
 
-`gauge` is a fraction drawn as a bar (green to red along its length, or in the row's color with `"gauge_style": "level"`, for amounts left), `level` one of `normal`, `dim`, `ok`, `warn`, `bad` (the color of the value, or of a heading), `label_level` the same for the label (dim when left out). A row with `"separator": true` draws a line. `hint` is more about the row, shown in the GUI when the pointer rests on it. When a run fails, the widget keeps the last rows and shows the last line of the command's stderr.
+`gauge` is a fraction drawn as a bar (green to red along its length, or in the row's color with `"gauge_style": "level"`, for amounts left), `level` one of `normal`, `dim`, `ok`, `warn`, `bad` (the color of the value, or of a heading), `label_level` the same for the label (dim when left out). A row with `"separator": true` draws a line. `hint` is more about the row, shown in the GUI when the pointer rests on it. When a run fails, the widget keeps the last rows and shows the last line of the command's stderr; when its JSON does not fit, e.g. an unknown `level`, the reason.
 
 A command can also have changes announced, e.g. that a job is done or an agent waits for your answer. It lists what it watches next to the rows, always with the state right now, and rigtop compares the runs:
 
@@ -262,7 +262,7 @@ rigtop-gui --host hermon        # GUI: plus a host from the command line (repeat
 
 In the GUI, **hosts…** (in the tab bar, or in the CPU panel title while only this machine is shown) adds, edits and removes hosts and can test the connection first. Changes are written to the `[[hosts]]` of the configuration file, so the TUI sees them too; the rest of the file is left as it is.
 
-With more than one host, rigtop opens on an **overview** with one card per host, plus a tab per host (this machine included) for the full detail view. Cards show alerts (storage errors, failing SMART, degraded RAID, nearly full filesystems, hot CPUs, GPUs and drives) and then CPU, GPU, memory, the top processes, network and storage, in that order and as far as the card has room; room to spare goes to details (CPU model, GPU names, disk I/O) and then to CPU and network graphs. The cards of a row line up section by section. The process list is a table as wide as the card: the program names, then CPU, memory and, on hosts with a GPU, GPU use and VRAM; `[overview] process_columns` picks the columns (`"cpu"`, `"memory"`, `"gpu"`, `"vram"`, and also `"disk"`, `"user"` and `"command"`), shown as far as the card is wide enough. Change the default order with `[overview] sections`, per host with `sections`, or in the GUI with each card's "sections" menu. Whether this machine gets a card is `[overview] include_local` (or the checkbox in the GUI, `l` in the TUI). Cards follow the configured order; with `[overview] alerts_first = true` (or "alerts first" in the GUI), hosts that need attention come first: unreachable or with a critical alert, then with warnings, the others in their order. In the TUI, `Tab` and `0`-`9` switch between the overview and the hosts.
+With more than one host, rigtop opens on an **overview** with one card per host, plus a tab per host (this machine included) for the full detail view. Cards show alerts (storage errors, failing SMART, degraded RAID, nearly full filesystems, hot CPUs, GPUs and drives) and then CPU, GPU, memory, the top processes, network and storage, in that order and as far as the card has room; room to spare goes to details (CPU model, GPU names, disk I/O) and then to CPU and network graphs. The cards of a row line up section by section. The process list is a table as wide as the card: the program names, then CPU, memory and, on hosts with a GPU, GPU use and VRAM; `[overview] process_columns` picks the columns (`"cpu"`, `"memory"`, `"gpu"`, `"vram"`, and also `"disk"`, `"user"` and `"command"`), shown as far as the card is wide enough. Change the default order with `[overview] sections`, per host with `sections`, or in the GUI with each card's "sections" menu. Whether this machine gets a card is `[overview] include_local` (or the checkbox in the GUI, `l` in the TUI). Cards follow the configured order; with `[overview] alerts_first = true` (or "alerts first" in the GUI), hosts that need attention come first: unreachable or with a critical alert, then with warnings, the others in their order. In the TUI, `Tab` and `0`-`9` switch between the overview and the hosts, and a terminal too small for the cards gets one line per host instead.
 
 ![rigtop-gui showing an overview of three hosts: a workstation training on two GPUs, a laptop on battery, and a NAS on a UPS flagged red for a drive with reallocated sectors, with a RAID resync, a nearly full filesystem and a ZFS pool; a clock and Claude Code widget on the right](docs/images/rigtop-gui-overview.png)
 
@@ -401,7 +401,7 @@ A machine whose UPS is plugged into another one (a NUT client) can read it from 
 
 ## Configuration
 
-`~/.config/rigtop/config.toml` (`%APPDATA%\rigtop\config.toml` on Windows; `%LOCALAPPDATA%\Packages\C2B504BA.rigtop_1raghr5p0ryyw\LocalState\config.toml` for the Microsoft Store's copy). "config…" in the GUI opens it in the default app (Notepad on Windows when nothing else opens `.toml` files) or shows its folder, and `rigtop --edit-config` opens it in `$VISUAL` or `$EDITOR` and checks it afterwards; both first create it with every setting commented out at its default if there is none. Every setting is optional. Edits apply while rigtop runs, within a second: hosts added to `[[hosts]]` connect and removed ones disconnect (the others keep their history), and widgets restart. If the file cannot be read, rigtop says so and keeps the settings it has. `[[hosts]]` is described under [Remote monitoring over SSH](#remote-monitoring-over-ssh), `[[widgets]]` under [Widgets](#widgets).
+`~/.config/rigtop/config.toml` (`%APPDATA%\rigtop\config.toml` on Windows; `%LOCALAPPDATA%\Packages\C2B504BA.rigtop_1raghr5p0ryyw\LocalState\config.toml` for the Microsoft Store's copy). "config…" in the GUI opens it in the default app (Notepad on Windows when nothing else opens `.toml` files) or shows its folder, and `rigtop --edit-config` opens it in `$VISUAL` or `$EDITOR` and checks it afterwards; both first create it with every setting commented out at its default if there is none. Every setting is optional. Edits apply while rigtop runs, within a second: hosts added to `[[hosts]]` connect and removed ones disconnect (the others keep their history), and widgets restart. If the file cannot be read, rigtop says so until it can, and keeps the settings it has. `[[hosts]]` is described under [Remote monitoring over SSH](#remote-monitoring-over-ssh), `[[widgets]]` under [Widgets](#widgets).
 
 ```toml
 [sampling]
@@ -536,7 +536,7 @@ rigtop collects no telemetry. It connects only to:
 
 Widgets run the commands you configure. Updating rigtop on a remote host (when you ask) makes that host download the release from github.com.
 
-Process command lines are shown with secrets hidden: values of options and variables named like a key, token or password (`--api-key`, `HF_TOKEN=`), passwords in URLs and authorization headers become `[redacted]`. A monitored host hides them before sending its processes over SSH. This is a best effort: a secret under an unusual name still shows.
+Process command lines are shown with secrets hidden: values of options and variables named like a key, token or password (`--api-key`, `HF_TOKEN=`), passwords and tokens in URLs (`?token=`), the same names in JSON arguments, and authorization headers become `[redacted]`. A monitored host hides them before sending its processes over SSH. This is a best effort: a secret under an unusual name still shows.
 
 ## License
 

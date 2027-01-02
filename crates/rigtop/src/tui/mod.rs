@@ -12,12 +12,12 @@ mod widget_panel;
 use std::io::stdout;
 use std::path::PathBuf;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event as TermEvent, KeyCode, KeyEvent,
-    KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+    KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -29,11 +29,11 @@ use rigtop_core::public_ip::PublicIpLookup;
 use rigtop_core::remote::RemoteSource;
 use rigtop_core::update::{ReleaseChecker, UpdateJob};
 use rigtop_core::widget::{Widget, start_widgets};
-use rigtop_core::worker::{Command, Worker};
+use rigtop_core::worker::{Command, Event, Worker};
 use rigtop_core::{Config, DataSource, LocalSource};
 
 use alert_log::AlertLogView;
-use app::App;
+use app::{App, STATUS_TTL, is_chord};
 use overview::View;
 use update::{HostJob, Target, UpdateWindow};
 
@@ -65,6 +65,14 @@ impl HostTui {
         }
     }
 
+    /// Applies a message from the worker.
+    fn apply(&mut self, event: Event) {
+        self.app.apply(match event {
+            Event::Error(err) => Event::Error(connection_reason(&self.spec.name, &err).to_owned()),
+            event => event,
+        });
+    }
+
     /// Starts collecting from `spec`.
     fn start(spec: HostSpec, config: &Config, interval: Duration) -> Self {
         let worker = spawn_worker(&spec, config, interval);
@@ -83,6 +91,17 @@ impl HostTui {
             sent_public_ip: None,
         }
     }
+}
+
+/// A polling error without what the host's own view or card says already:
+/// "ssh: Could not resolve hostname nas (retrying in 5s)" out of "source
+/// disconnected: nas: ssh: Could not resolve hostname nas (retrying in 5s)".
+pub(crate) fn connection_reason<'a>(host: &str, error: &'a str) -> &'a str {
+    let reason = error.strip_prefix("source disconnected: ").unwrap_or(error);
+    reason
+        .strip_prefix(host)
+        .and_then(|r| r.strip_prefix(": "))
+        .unwrap_or(reason)
 }
 
 /// A collector thread for `spec`.
@@ -227,6 +246,8 @@ pub fn run(
         releases: Releases::new(&release_checks(&config, demo), exe),
         panels_menu: false,
         help: false,
+        status: None,
+        config_error: None,
     };
     // Kept between runs; the made-up alerts of --demo are not.
     let demo = hosts
@@ -247,9 +268,9 @@ pub fn run(
         demo,
     };
 
-    // ratatui::init installs a panic hook that restores the terminal; mouse
+    // try_init installs a panic hook that restores the terminal; mouse
     // capture is ours to undo, also when panicking.
-    let mut terminal = ratatui::init();
+    let mut terminal = ratatui::try_init().context("cannot set up the terminal")?;
     execute!(stdout(), EnableMouseCapture)?;
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -320,9 +341,34 @@ struct Screen {
     panels_menu: bool,
     /// Whether the help (`?`) is open.
     help: bool,
+    /// A message for the overview, which belongs to no host (each host's
+    /// view has its own).
+    status: Option<(String, Instant)>,
+    /// What is wrong with the configuration file, until it is fixed.
+    config_error: Option<String>,
 }
 
 impl Screen {
+    fn set_status(&mut self, message: String) {
+        self.status = Some((message, Instant::now()));
+    }
+
+    /// The overview's message, if still fresh.
+    fn status(&self) -> Option<&str> {
+        self.status
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < STATUS_TTL)
+            .map(|(message, _)| message.as_str())
+    }
+
+    /// Shows a message where the user is looking.
+    fn say(&mut self, hosts: &mut [HostTui], message: String) {
+        match self.view {
+            View::Host(index) => hosts[index].app.set_status(message),
+            View::Overview => self.set_status(message),
+        }
+    }
+
     /// Views in tab order: the overview, then each host.
     fn step(&mut self, hosts: usize, forward: bool) {
         let count = hosts + 1;
@@ -377,15 +423,13 @@ fn event_loop(
     while !screen.quit {
         if let Some(result) = reload.watcher.as_mut().and_then(ConfigWatcher::poll) {
             match result {
-                Ok(config) => apply_config(config, reload, hosts, screen, widgets),
+                Ok(config) => {
+                    screen.config_error = None;
+                    apply_config(config, reload, hosts, screen, widgets);
+                }
                 Err(err) => {
-                    // The first line names the file and the problem.
-                    let reason = err.to_string();
-                    let reason = reason.lines().next().unwrap_or_default();
-                    for host in hosts.iter_mut() {
-                        host.app
-                            .set_status(format!("configuration not applied: {reason}"));
-                    }
+                    screen.config_error =
+                        Some(format!("configuration not applied: {}", err.brief()));
                 }
             }
             dirty = true;
@@ -398,7 +442,7 @@ fn event_loop(
         for host in hosts.iter_mut() {
             let mut received = false;
             while let Some(event) = host.worker.try_recv() {
-                host.app.apply(event);
+                host.apply(event);
                 received = true;
             }
             if received {
@@ -441,7 +485,7 @@ fn event_loop(
         // Redraw once more when a status message expires.
         let active_status = match screen.view {
             View::Host(i) => hosts[i].app.status().is_some(),
-            View::Overview => false,
+            View::Overview => screen.status().is_some(),
         };
         if status_visible != active_status {
             status_visible = active_status;
@@ -465,14 +509,23 @@ fn event_loop(
                 } else {
                     area
                 };
+                let body = match &screen.config_error {
+                    Some(error) => config_error_area(frame, body, error),
+                    None => body,
+                };
                 match screen.view {
-                    View::Overview => overview::draw_overview(
-                        frame,
-                        body,
-                        hosts,
-                        screen.include_local,
-                        screen.processes,
-                    ),
+                    View::Overview => {
+                        overview::draw_overview(
+                            frame,
+                            body,
+                            hosts,
+                            screen.include_local,
+                            screen.processes,
+                        );
+                        if let Some(status) = screen.status() {
+                            ui::draw_message(frame, body, status);
+                        }
+                    }
                     View::Host(i) => ui::draw_in(frame, &mut hosts[i].app, body),
                 }
                 if screen.alert_log.open {
@@ -511,18 +564,7 @@ fn event_loop(
                     dirty = true;
                 }
                 TermEvent::Mouse(mouse) => {
-                    let clicked_tab = (mouse.kind == MouseEventKind::Down(MouseButton::Left))
-                        .then(|| {
-                            let position = Position::new(mouse.column, mouse.row);
-                            screen.tabs.iter().find(|(rect, _)| rect.contains(position))
-                        })
-                        .flatten();
-                    if let Some((_, view)) = clicked_tab {
-                        screen.view = *view;
-                    } else if let View::Host(i) = screen.view {
-                        hosts[i].app.handle_mouse(mouse);
-                        keep_process_view(i, hosts, reload);
-                    }
+                    handle_mouse(mouse, hosts, screen, reload);
                     dirty = true;
                 }
                 TermEvent::Resize(..) => dirty = true,
@@ -559,6 +601,17 @@ fn event_loop(
         }
     }
     Ok(())
+}
+
+/// Writes what is wrong with the configuration file under `area`, where it
+/// stays until the file is fixed; returns what is left of `area`.
+fn config_error_area(frame: &mut ratatui::Frame, area: Rect, error: &str) -> Rect {
+    let lines = ui::message_lines(error, area.width).len() as u16;
+    let lines = lines.min((area.height / 3).max(1));
+    let [body, rest] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(lines)]).areas(area);
+    ui::draw_message(frame, rest, error);
+    body
 }
 
 /// Applies an edited configuration: host names, sensor names, alert
@@ -637,6 +690,7 @@ fn apply_config(
         host.app.config.alerts = host.spec.alerts.clone();
         host.app.set_status("configuration reloaded".to_owned());
     }
+    screen.set_status("configuration reloaded".to_owned());
     if old.widgets != config.widgets {
         *widgets = start_widgets(&config.widgets, || {});
     }
@@ -677,14 +731,19 @@ fn apply_config(
 
 /// Shows or hides a box of the host view on every host, and keeps the
 /// choice in the configuration file (`[tui] hidden_panels`).
-fn toggle_panel(section: OverviewSection, hosts: &mut [HostTui], reload: &mut Reload) {
+fn toggle_panel(
+    section: OverviewSection,
+    screen: &mut Screen,
+    hosts: &mut [HostTui],
+    reload: &mut Reload,
+) {
     let hidden = &mut reload.config.tui.hidden_panels;
     if let Some(position) = hidden.iter().position(|s| *s == section) {
         hidden.remove(position);
     } else {
         hidden.push(section);
     }
-    save_tui(hosts, reload);
+    save_tui(screen, hosts, reload);
 }
 
 /// Shows or hides the widget column, and keeps the choice in the
@@ -692,21 +751,18 @@ fn toggle_panel(section: OverviewSection, hosts: &mut [HostTui], reload: &mut Re
 fn toggle_widgets(screen: &mut Screen, hosts: &mut [HostTui], reload: &mut Reload) {
     screen.show_widgets = !screen.show_widgets;
     reload.config.tui.show_widgets = screen.show_widgets;
-    save_tui(hosts, reload);
+    save_tui(screen, hosts, reload);
 }
 
 /// Hands `[tui]` of `reload.config` to every host and writes it to the
 /// configuration file.
-fn save_tui(hosts: &mut [HostTui], reload: &mut Reload) {
+fn save_tui(screen: &mut Screen, hosts: &mut [HostTui], reload: &mut Reload) {
     for host in hosts.iter_mut() {
         host.app.config.tui = reload.config.tui.clone();
     }
     if let Some(watcher) = &mut reload.watcher {
         if let Err(err) = Config::save_tui(watcher.path(), &reload.config.tui) {
-            for host in hosts.iter_mut() {
-                host.app
-                    .set_status(format!("view settings not saved: {err}"));
-            }
+            screen.say(hosts, format!("view settings not saved: {err}"));
         }
         // Our own write, not an edit to apply.
         watcher.mark_seen();
@@ -725,6 +781,15 @@ fn ask_update(screen: &mut Screen, host: &mut HostTui, index: usize) {
     if !matches!(host.spec.kind, HostKind::Remote(_)) {
         host.app
             .set_status("u updates rigtop on remote hosts".to_owned());
+    } else if host.app.snapshot.is_none() {
+        host.app
+            .set_status(format!("not connected to {} yet", host.spec.name));
+    } else if !rigtop_core::update::version_at_least(&agent_version, "0.0.0") {
+        // Not a version, or none.
+        host.app.set_status(format!(
+            "{} does not say which version of rigtop it runs",
+            host.spec.name
+        ));
     } else if !rigtop_core::update::agent_is_older(&agent_version) {
         host.app.set_status(format!(
             "{} already runs rigtop {} or newer",
@@ -742,18 +807,18 @@ fn ask_update(screen: &mut Screen, host: &mut HostTui, index: usize) {
 }
 
 /// Opens the window for updating this machine's copy to a new release, or
-/// says (on `host`'s status line) why it does not apply.
-fn ask_self_update(screen: &mut Screen, host: &mut HostTui) {
+/// says why it does not apply.
+fn ask_self_update(screen: &mut Screen, hosts: &mut [HostTui]) {
     let available = screen.releases.available();
     if let Some(version) = &screen.releases.installed {
-        host.app
-            .set_status(format!("quit and start rigtop again to use {version}"));
+        let message = format!("quit and start rigtop again to use {version}");
+        screen.say(hosts, message);
     } else if screen.releases.checker.is_none() {
-        host.app
-            .set_status("update checks are off ([updates] check = false)".to_owned());
+        let message = "update checks are off ([updates] check = false)";
+        screen.say(hosts, message.to_owned());
     } else if let Some(version) = available {
         match rigtop_core::update::self_update_unsupported() {
-            Some(reason) => host.app.set_status(reason),
+            Some(reason) => screen.say(hosts, reason),
             None => {
                 screen.update = Some(UpdateWindow::Confirm {
                     text: rigtop_core::update::describe_self(&version),
@@ -762,17 +827,17 @@ fn ask_self_update(screen: &mut Screen, host: &mut HostTui) {
             }
         }
     } else {
-        host.app.set_status(format!(
+        let message = format!(
             "no newer release seen than rigtop {}",
             rigtop_core::update::target_version()
-        ));
+        );
+        screen.say(hosts, message);
     }
 }
 
 /// Asks whether to update every remote host that runs an older rigtop and
-/// can be updated from here, or says (on the first host's status line)
-/// that none needs it.
-fn ask_update_all(screen: &mut Screen, hosts: &mut [HostTui]) {
+/// can be updated from here, or says that none needs it.
+fn ask_update_all(screen: &mut Screen, hosts: &[HostTui]) {
     let mut indexes = Vec::new();
     let mut names = Vec::new();
     for (index, host) in hosts.iter().enumerate() {
@@ -787,12 +852,10 @@ fn ask_update_all(screen: &mut Screen, hosts: &mut [HostTui]) {
         }
     }
     if indexes.is_empty() {
-        if let Some(host) = hosts.first_mut() {
-            host.app.set_status(format!(
-                "no remote host runs a rigtop older than {} (Windows ones update with Scoop)",
-                rigtop_core::update::target_version()
-            ));
-        }
+        screen.set_status(format!(
+            "no remote host runs a rigtop older than {} (Windows ones update with Scoop)",
+            rigtop_core::update::target_version()
+        ));
         return;
     }
     screen.update = Some(UpdateWindow::Confirm {
@@ -892,8 +955,6 @@ fn reconnect(hosts: &mut [HostTui], index: usize) {
     }
 }
 
-/// Routes a key: view switching first (unless the active host is typing a
-/// filter or confirming a signal), then the active host's own keys.
 /// Draws the widget column on the right when there are widgets, they are
 /// not hidden and the terminal is wide enough; returns the rest of `area`.
 fn widget_column(
@@ -912,6 +973,46 @@ fn widget_column(
     main
 }
 
+/// Routes a mouse event: to the window that is open, which keeps it from
+/// what is behind, else to the tab bar or the host shown.
+fn handle_mouse(
+    mouse: MouseEvent,
+    hosts: &mut [HostTui],
+    screen: &mut Screen,
+    reload: &mut Reload,
+) {
+    let clicked = mouse.kind == MouseEventKind::Down(MouseButton::Left);
+    if screen.help {
+        screen.help = !clicked;
+        return;
+    }
+    if screen.panels_menu {
+        return;
+    }
+    if screen.alert_log.open {
+        match mouse.kind {
+            MouseEventKind::ScrollDown => screen.alert_log.wheel(true),
+            MouseEventKind::ScrollUp => screen.alert_log.wheel(false),
+            _ => {}
+        }
+        return;
+    }
+    let confirming = matches!(screen.view, View::Host(i) if hosts.get(i).is_some_and(|h| h.app.confirm.is_some()));
+    if screen.update.is_some() || confirming {
+        return;
+    }
+    let position = Position::new(mouse.column, mouse.row);
+    let tab = screen.tabs.iter().find(|(rect, _)| rect.contains(position));
+    if let Some((_, view)) = tab.filter(|_| clicked) {
+        screen.view = *view;
+    } else if let View::Host(i) = screen.view {
+        hosts[i].app.handle_mouse(mouse);
+        keep_process_view(i, screen, hosts, reload);
+    }
+}
+
+/// Routes a key: view switching first (unless the active host is typing a
+/// filter or confirming a signal), then the active host's own keys.
 fn handle_key(
     key: KeyEvent,
     hosts: &mut [HostTui],
@@ -928,11 +1029,20 @@ fn handle_key(
         screen.help = false;
         return;
     }
+    if is_chord(&key) {
+        // No key of ours; they edit the filter while one is typed.
+        if let View::Host(i) = screen.view
+            && hosts[i].app.editing_filter
+        {
+            hosts[i].app.handle_key(key);
+        }
+        return;
+    }
     if screen.panels_menu {
         match key.code {
             KeyCode::Char('w') if has_widgets => toggle_widgets(screen, hosts, reload),
             KeyCode::Char(c) => match ui::PANEL_KEYS.iter().find(|(k, _)| *k == c) {
-                Some((_, section)) => toggle_panel(*section, hosts, reload),
+                Some((_, section)) => toggle_panel(*section, screen, hosts, reload),
                 None => screen.panels_menu = false,
             },
             _ => screen.panels_menu = false,
@@ -981,12 +1091,7 @@ fn handle_key(
         return;
     }
     if !busy && key.code == KeyCode::Char('U') {
-        // The overview has no status line; the first host's view shows it.
-        let index = match screen.view {
-            View::Host(i) => i,
-            View::Overview => 0,
-        };
-        ask_self_update(screen, &mut hosts[index]);
+        ask_self_update(screen, hosts);
         return;
     }
     if has_widgets && !busy && key.code == KeyCode::Char('w') {
@@ -1007,14 +1112,19 @@ fn handle_key(
             host.app.graph_span = span;
             host.app.show_addresses = addresses;
         }
-        keep_process_view(i, hosts, reload);
+        keep_process_view(i, screen, hosts, reload);
     }
 }
 
 /// After a key or a click on the host at `index`: a change to how its
 /// process table is sorted or what it shows goes to every host and to the
 /// configuration file (`[tui]`), so that the next start keeps it.
-fn keep_process_view(index: usize, hosts: &mut [HostTui], reload: &mut Reload) {
+fn keep_process_view(
+    index: usize,
+    screen: &mut Screen,
+    hosts: &mut [HostTui],
+    reload: &mut Reload,
+) {
     let view = hosts[index].app.process_view();
     if view == reload.config.tui.process_view() {
         return;
@@ -1023,7 +1133,7 @@ fn keep_process_view(index: usize, hosts: &mut [HostTui], reload: &mut Reload) {
     for host in hosts.iter_mut() {
         host.app.set_process_view(view);
     }
-    save_tui(hosts, reload);
+    save_tui(screen, hosts, reload);
 }
 
 #[cfg(test)]
@@ -1064,6 +1174,8 @@ mod tests {
             ),
             panels_menu: false,
             help: false,
+            status: None,
+            config_error: None,
         }
     }
 
@@ -1120,6 +1232,195 @@ mod tests {
         assert!(screen.help);
         press(&mut screen, KeyCode::Esc);
         assert!(!screen.help);
+    }
+
+    fn reload() -> Reload {
+        Reload {
+            watcher: None,
+            config: Config::default(),
+            host_specs: Box::new(|_| Vec::new()),
+            interval_override: None,
+            colors_override: None,
+            demo: false,
+        }
+    }
+
+    /// A host of this kind, with a sample of two processes unless remote.
+    fn host(kind: HostKind) -> HostTui {
+        use rigtop_core::snapshot::{ProcessInfo, Snapshot};
+        let remote = matches!(kind, HostKind::Remote(_));
+        let spec = HostSpec {
+            name: "nas".to_owned(),
+            kind,
+            sections: Vec::new(),
+            alerts: Default::default(),
+        };
+        let mut host = HostTui::start(spec, &Config::default(), Duration::from_secs(60));
+        if !remote {
+            let process = |pid| ProcessInfo {
+                pid,
+                name: format!("p{pid}"),
+                ..Default::default()
+            };
+            host.apply(Event::Snapshot(Box::new(Snapshot {
+                processes: vec![process(10), process(11)],
+                ..Default::default()
+            })));
+        }
+        host
+    }
+
+    fn demo_host() -> HostTui {
+        host(HostKind::Demo(rigtop_core::demo::DemoHost::Nas))
+    }
+
+    #[test]
+    fn the_overview_answers_its_keys() {
+        let mut screen = screen();
+        let mut hosts = vec![demo_host(), demo_host()];
+        let mut reload = reload();
+        for (c, expected) in [('u', "no remote host"), ('U', "update checks are off")] {
+            let pressed = key(KeyCode::Char(c));
+            handle_key(pressed, &mut hosts, &mut screen, &mut reload, true, false);
+            let status = screen.status().unwrap_or_default();
+            assert!(status.contains(expected), "{c}: {status}");
+        }
+        // In a host's view, the host's own line has it.
+        screen.view = View::Host(1);
+        screen.status = None;
+        let pressed = key(KeyCode::Char('U'));
+        handle_key(pressed, &mut hosts, &mut screen, &mut reload, true, false);
+        assert!(hosts[1].app.status().is_some() && screen.status().is_none());
+    }
+
+    #[test]
+    fn a_configuration_mistake_keeps_its_place_on_the_screen() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let error = "configuration not applied: line 2: unknown field `srot`, expected one of \
+                     `hidden_panels`, `sort` (/home/alice/.config/rigtop/config.toml)";
+        for (width, height) in [(80, 23), (36, 23), (10, 3), (1, 1)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut body = Rect::default();
+            terminal
+                .draw(|f| body = config_error_area(f, f.area(), error))
+                .unwrap();
+            assert!(body.height < height && body.height + 4 >= height);
+            if height > 3 {
+                let text = terminal.backend().to_string();
+                assert!(text.contains("unknown field `srot`"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn clicks_stay_in_the_window_that_is_open() {
+        let mut screen = screen();
+        let mut hosts = vec![demo_host(), demo_host()];
+        let mut reload = reload();
+        screen.view = View::Host(1);
+        screen.tabs = vec![(Rect::new(0, 0, 10, 1), View::Overview)];
+        let mut mouse = |screen: &mut Screen, hosts: &mut [HostTui], kind| {
+            let event = MouseEvent {
+                kind,
+                column: 2,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            };
+            handle_mouse(event, hosts, screen, &mut reload);
+        };
+        let click = MouseEventKind::Down(MouseButton::Left);
+
+        // The help closes, and nothing else happens.
+        screen.help = true;
+        mouse(&mut screen, &mut hosts, MouseEventKind::Moved);
+        assert!(screen.help);
+        mouse(&mut screen, &mut hosts, click);
+        assert!(!screen.help);
+        assert_eq!(screen.view, View::Host(1));
+        screen.panels_menu = true;
+        mouse(&mut screen, &mut hosts, click);
+        assert_eq!(screen.view, View::Host(1));
+        screen.panels_menu = false;
+        screen.alert_log.show();
+        mouse(&mut screen, &mut hosts, click);
+        mouse(&mut screen, &mut hosts, MouseEventKind::ScrollDown);
+        assert_eq!(screen.view, View::Host(1));
+        assert!(screen.alert_log.open);
+        screen.alert_log.open = false;
+        // A question about a process, too.
+        hosts[1].app.selected_pid = Some(10);
+        hosts[1].app.handle_key(key(KeyCode::Char('k')));
+        mouse(&mut screen, &mut hosts, click);
+        assert_eq!(screen.view, View::Host(1));
+        hosts[1].app.confirm = None;
+        mouse(&mut screen, &mut hosts, click);
+        assert_eq!(screen.view, View::Overview);
+    }
+
+    #[test]
+    fn letters_with_ctrl_open_nothing() {
+        let mut screen = screen();
+        let mut hosts = vec![demo_host(), demo_host()];
+        let mut reload = reload();
+        screen.view = View::Host(0);
+        let mut press = |screen: &mut Screen, hosts: &mut [HostTui], c, modifiers| {
+            let key = KeyEvent::new(KeyCode::Char(c), modifiers);
+            handle_key(key, hosts, screen, &mut reload, true, false);
+        };
+        for c in ['a', 'v', 'u', 'U', '?', '0', 'q'] {
+            press(&mut screen, &mut hosts, c, KeyModifiers::CONTROL);
+            assert!(!screen.alert_log.open && !screen.panels_menu && !screen.help);
+            assert!(hosts[0].app.status().is_none() && !hosts[0].app.should_quit);
+            assert_eq!(screen.view, View::Host(0), "{c}");
+        }
+        // While a filter is typed they reach it.
+        for c in ['/', 'a', 'b'] {
+            press(&mut screen, &mut hosts, c, KeyModifiers::NONE);
+        }
+        assert_eq!(hosts[0].app.filter, "ab");
+        press(&mut screen, &mut hosts, 'u', KeyModifiers::CONTROL);
+        assert_eq!(hosts[0].app.filter, "");
+    }
+
+    #[test]
+    fn an_unknown_agent_version_is_not_called_current() {
+        use rigtop_core::remote::RemoteTarget;
+        use rigtop_core::snapshot::{HostInfo, Snapshot};
+        // Never connects: there is no such program.
+        let target = RemoteTarget {
+            name: "nas".to_owned(),
+            program: "/nonexistent/rigtop-test".to_owned(),
+            args: Vec::new(),
+            fallback_args: Vec::new(),
+            windows_fallback_args: Vec::new(),
+        };
+        let mut nas = host(HostKind::Remote(target));
+        let mut screen = screen();
+        ask_update(&mut screen, &mut nas, 0);
+        assert_eq!(nas.app.status(), Some("not connected to nas yet"));
+        let mut answer = |version: &str| {
+            nas.apply(Event::Snapshot(Box::new(Snapshot {
+                host: HostInfo {
+                    rigtop_version: version.to_owned(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })));
+            ask_update(&mut screen, &mut nas, 0);
+            nas.app.status().unwrap_or_default().to_owned()
+        };
+        assert!(answer("").contains("does not say which version"));
+        assert!(answer(rigtop_core::update::target_version()).contains("already runs"));
+    }
+
+    #[test]
+    fn connection_errors_leave_out_what_the_screen_says() {
+        let error = "source disconnected: nas: ssh: No route to host (retrying in 3s)";
+        assert_eq!(
+            connection_reason("nas", error),
+            "ssh: No route to host (retrying in 3s)"
+        );
+        assert_eq!(connection_reason("nas", "nasty"), "nasty");
     }
 
     #[test]

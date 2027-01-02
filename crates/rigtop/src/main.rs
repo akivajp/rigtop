@@ -11,8 +11,9 @@ mod collector;
 mod tui;
 mod watch;
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
@@ -123,7 +124,38 @@ struct Cli {
     edit_config: bool,
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("Error: {}", error_text(&err));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// An error with its causes, without those the text before them has
+/// already (many errors include their cause's text).
+fn error_text(err: &anyhow::Error) -> String {
+    let mut text = err.to_string();
+    let mut last = text.clone();
+    for cause in err.chain().skip(1).map(ToString::to_string) {
+        if !last.contains(cause.trim_end()) {
+            text = format!("{}\n\nCaused by: {cause}", text.trim_end());
+            last = cause;
+        }
+    }
+    text.trim_end().to_owned()
+}
+
+/// Whether the terminal UI has a terminal to draw on and to read keys from
+/// (which may be another one than stdin, as under `xargs`).
+fn has_terminal() -> bool {
+    io::stdout().is_terminal()
+        && (io::stdin().is_terminal() || (cfg!(unix) && std::fs::File::open("/dev/tty").is_ok()))
+}
+
+fn run() -> Result<()> {
     // Taken first: once an update replaces the program, its path reads
     // "... (deleted)" on Linux.
     let exe = std::env::current_exe().ok();
@@ -158,6 +190,16 @@ fn main() -> Result<()> {
         None => Ok(Config::default()),
     }
     .context("failed to load the configuration")?;
+    // Not for an agent, whose stderr tells the viewer why it ended.
+    if let Some(path) = cli.config.as_ref().filter(|p| !cli.agent && !p.exists()) {
+        let note = format!("{} not found, using the defaults", path.display());
+        if cli.watch {
+            // Among the lines with the time, where a service's log is read.
+            watch::print_line(&note);
+        } else {
+            eprintln!("note: {note}");
+        }
+    }
 
     if cli.dump_json {
         let interval = interval_override.unwrap_or(config.sampling.poll_interval());
@@ -181,6 +223,12 @@ fn main() -> Result<()> {
     };
     if cli.watch {
         return watch::run(config, config_path, specs, interval_override);
+    }
+    if !has_terminal() {
+        bail!(
+            "rigtop needs a terminal; without one, --dump-json prints a snapshot and --watch \
+             runs a command on alerts"
+        );
     }
     tui::run(
         config,
@@ -260,4 +308,31 @@ fn dump_json(config: &Config, interval: Duration, pretty: bool) -> Result<()> {
     }
     writeln!(out)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cause_told_already_is_not_repeated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[tui]\nsrot = \"cpu\"\n").unwrap();
+        let err = Config::load(&path)
+            .context("failed to load the configuration")
+            .unwrap_err();
+        let text = error_text(&err);
+        assert!(text.starts_with("failed to load the configuration\n\nCaused by: invalid config"));
+        assert_eq!(text.matches("unknown field `srot`").count(), 1, "{text}");
+
+        // Causes that say more stay, in order.
+        let err = anyhow::anyhow!("no route")
+            .context("cannot connect")
+            .context("agent failed");
+        assert_eq!(
+            error_text(&err),
+            "agent failed\n\nCaused by: cannot connect\n\nCaused by: no route"
+        );
+    }
 }

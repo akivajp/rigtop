@@ -28,10 +28,14 @@ use rigtop_core::widget::run_command_with_env;
 use rigtop_core::worker::{Command, Event, Worker};
 use rigtop_core::{Config, MIN_POLL_INTERVAL};
 
-use crate::tui::{HostSpecs, spawn_worker, stop_workers};
+use crate::tui::{HostSpecs, connection_reason, spawn_worker, stop_workers};
 
 /// Time between looks at the workers' events.
 const TICK: Duration = Duration::from_millis(250);
+
+/// A longer time between two looks means that the computer slept or its
+/// clock was set, not that the hosts were silent.
+const MAX_TICK: Duration = Duration::from_secs(5);
 
 /// Longest failure reason kept in an "unreachable" alert.
 const MAX_REASON: usize = 120;
@@ -45,6 +49,8 @@ struct HostState {
     name: String,
     /// When the host last sent data (or when watching it started).
     last_seen: SystemTime,
+    /// Time since then in which nothing could arrive: the computer slept.
+    asleep: Duration,
     /// Why the latest poll failed, if it did.
     error: Option<String>,
     /// Alerts of the latest snapshot.
@@ -59,6 +65,7 @@ impl HostState {
         Self {
             name: name.to_owned(),
             last_seen: now,
+            asleep: Duration::ZERO,
             error: None,
             alerts: Vec::new(),
             offline: None,
@@ -69,6 +76,7 @@ impl HostState {
     fn on_snapshot(&mut self, alerts: Vec<Alert>, now: SystemTime) {
         self.alerts = alerts;
         self.last_seen = now;
+        self.asleep = Duration::ZERO;
         self.error = None;
         self.offline = None;
     }
@@ -91,7 +99,10 @@ impl HostState {
         } else {
             offline_after
         };
-        let silent = now.duration_since(self.last_seen).unwrap_or_default();
+        let silent = now
+            .duration_since(self.last_seen)
+            .unwrap_or_default()
+            .saturating_sub(self.asleep);
         if silent < offline_after {
             return false;
         }
@@ -121,15 +132,22 @@ impl HostState {
 /// resolve hostname nas" out of "source disconnected: nas: ssh: Could not
 /// resolve hostname nas (retrying in 5s)".
 fn short_reason(host: &str, error: &str) -> String {
-    let mut reason = error.strip_prefix("source disconnected: ").unwrap_or(error);
-    reason = reason
-        .strip_prefix(host)
-        .and_then(|r| r.strip_prefix(": "))
-        .unwrap_or(reason);
+    let mut reason = connection_reason(host, error);
     if let Some(i) = reason.rfind(" (retrying in ") {
         reason = &reason[..i];
     }
     reason.chars().take(MAX_REASON).collect()
+}
+
+/// How much of the time between two looks at the workers' events does not
+/// count as silence of the hosts.
+fn slept(previous: SystemTime, now: SystemTime) -> Duration {
+    let passed = now.duration_since(previous).unwrap_or_default();
+    if passed > MAX_TICK {
+        passed
+    } else {
+        Duration::ZERO
+    }
 }
 
 /// A watched host and its collector thread.
@@ -250,9 +268,16 @@ pub fn run(
     announce(&config.watch, &hosts, interval);
     let sender = start_sender();
 
+    let mut previous = now;
     loop {
         thread::sleep(TICK);
         let now = SystemTime::now();
+        // After a sleep the hosts get the usual time to answer again.
+        let asleep = slept(previous, now);
+        previous = now;
+        for host in &mut hosts {
+            host.state.asleep += asleep;
+        }
         snoozes.reload();
 
         // An edited configuration applies without a restart.
@@ -469,7 +494,7 @@ pub fn test_alert(config: &Config) -> Result<()> {
 }
 
 /// Prints `text` after the local date and time.
-fn print_line(text: &str) {
+pub fn print_line(text: &str) {
     println!(
         "{} {text}",
         ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S")
@@ -543,6 +568,32 @@ mod tests {
         // 0 turns the check off.
         let mut host = HostState::new("nas", start);
         assert!(!host.check_offline(start + Duration::from_secs(86_400), Duration::ZERO, every));
+    }
+
+    #[test]
+    fn sleep_does_not_count_as_silence() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let after = Duration::from_secs(180);
+        let every = Duration::from_secs(10);
+        let secs = |secs| start + Duration::from_secs(secs);
+        // Looks a tick apart, or a little late on a busy machine.
+        assert_eq!(slept(start, start + TICK), Duration::ZERO);
+        assert_eq!(slept(start, secs(3)), Duration::ZERO);
+        // The clock set back.
+        assert_eq!(slept(secs(60), start), Duration::ZERO);
+
+        // Silent for 60 seconds, then asleep for an hour.
+        let mut host = HostState::new("nas", start);
+        let woken = secs(60 + 3_600);
+        host.asleep += slept(secs(60), woken);
+        assert!(!host.check_offline(woken, after, every));
+        // It gets the rest of the time to answer, then counts as gone.
+        assert!(!host.check_offline(woken + Duration::from_secs(119), after, every));
+        assert!(host.check_offline(woken + Duration::from_secs(120), after, every));
+
+        // Data again: earlier sleep is over and done with.
+        host.on_snapshot(Vec::new(), secs(4_000));
+        assert!(host.check_offline(secs(4_180), after, every));
     }
 
     #[test]

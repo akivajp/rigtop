@@ -177,6 +177,33 @@ pub enum ConfigError {
     },
 }
 
+impl ConfigError {
+    /// The error on one line with what to fix first, for small spaces:
+    /// "line 3: unknown field `srot`, expected one of ... (/path/config.toml)".
+    pub fn brief(&self) -> String {
+        match self {
+            ConfigError::Parse { path, source } => {
+                // "TOML parse error at line 3, column 1", if it says where.
+                let full = source.to_string();
+                let line = full
+                    .lines()
+                    .next()
+                    .and_then(|first| first.split_once(" at line ")?.1.split(',').next())
+                    .map(|line| format!("line {line}: "))
+                    .unwrap_or_default();
+                let message = source.message().replace('\n', " ");
+                format!("{line}{message} ({})", path.display())
+            }
+            ConfigError::HostAlerts { path, host, source } => format!(
+                "alerts of host {host}: {} ({})",
+                source.message().replace('\n', " "),
+                path.display()
+            ),
+            other => other.to_string(),
+        }
+    }
+}
+
 /// Top-level configuration.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1987,6 +2014,30 @@ interval_secs = 60
         let err = Config::save_hosts(&path, &[]).unwrap_err();
         assert!(matches!(err, ConfigError::Edit { .. }), "{err}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "[sensors\n");
+    }
+
+    #[test]
+    fn a_brief_error_starts_with_the_line_and_the_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let brief = |text: &str| {
+            fs::write(&path, text).unwrap();
+            Config::load(&path).unwrap_err().brief()
+        };
+        let error = brief("[tui]\ntree = true\nsrot = \"cpu\"\n");
+        assert!(
+            error.starts_with("line 3: unknown field `srot`, expected one of"),
+            "{error}"
+        );
+        assert!(error.ends_with("config.toml)"), "{error}");
+        let error = brief("[tui\n");
+        assert!(error.starts_with("line 1: "), "{error}");
+        assert!(!error.contains('\n'), "{error}");
+        let error = brief("[[hosts]]\nname = \"nas\"\nalerts = { nope = 1 }\n");
+        assert!(
+            error.starts_with("alerts of host nas: unknown field `nope`"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::TableState;
-use rigtop_core::config::ProcessView;
+use rigtop_core::config::{OverviewSection, ProcessView};
 use rigtop_core::view::{
     self, ExitWatch, Folds, GraphSpan, MetricHistory, ProcessGroup, ProcessQuery, ProcessRow,
     Severity, SortKey,
@@ -20,7 +20,18 @@ use rigtop_core::{Config, ProcessSignal, Snapshot};
 const WHEEL_STEP: isize = 3;
 
 /// How long a status message stays visible.
-const STATUS_TTL: Duration = Duration::from_secs(5);
+pub(super) const STATUS_TTL: Duration = Duration::from_secs(5);
+
+/// Lines moved per `PgUp` or `PgDn` in process details that do not fit.
+const DETAILS_STEP: usize = 5;
+
+/// Whether `key` is a letter with Ctrl or Alt, which is not that letter
+/// (Ctrl+K is no `k`). With both it is: Windows reports AltGr that way.
+pub(super) fn is_chord(key: &KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char(_))
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+            != key.modifiers.contains(KeyModifiers::ALT)
+}
 
 /// A pending confirmation before sending a signal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,18 +73,23 @@ pub struct App {
     pub groups: bool,
     /// The program whose processes are listed instead (`Enter`).
     pub open_group: Option<String>,
-    /// Selected program, tracked by name like [`App::selected_pid`].
+    /// Program picked, tracked by name like [`App::selected_pid`].
     pub selected_group: Option<String>,
     pub filter: String,
     /// Whether keystrokes currently edit the filter.
     pub editing_filter: bool,
-    /// Selected process, tracked by pid so the selection follows the
-    /// process when the order changes.
+    /// The process picked (moved to, clicked, or used by a key), tracked by
+    /// pid so the selection follows it when the order changes. `None` until
+    /// then, and after `Home`: the first row is selected, whatever it is.
     pub selected_pid: Option<u32>,
     pub table_state: TableState,
     pub confirm: Option<ConfirmSignal>,
     /// Whether the selected process's details are open (`Enter`).
     pub details: bool,
+    /// Lines of the details scrolled past, and how many there are to scroll
+    /// (none when they fit, as of the last frame).
+    pub details_scroll: usize,
+    pub details_overflow: usize,
     /// Processes to announce when they exit (`x`).
     pub exit_watch: ExitWatch,
     /// [`rigtop_core::view::alert_key`]s of this host's snoozed alerts,
@@ -132,6 +148,8 @@ impl App {
             table_state: TableState::default(),
             confirm: None,
             details: false,
+            details_scroll: 0,
+            details_overflow: 0,
             exit_watch: ExitWatch::default(),
             snoozed_keys: Vec::new(),
             proc_hit: None,
@@ -179,7 +197,10 @@ impl App {
                 }
             }
             Event::Error(err) => {
-                self.set_status(format!("collection error: {err}"));
+                // Without data, the error has the screen to itself.
+                if self.snapshot.is_some() {
+                    self.set_status(format!("collection error: {err}"));
+                }
                 self.connection_error = Some(err);
                 if self.offline_since.is_none() {
                     self.offline_since = Some(self.last_data_at.unwrap_or_else(SystemTime::now));
@@ -287,6 +308,7 @@ impl App {
 
     /// Selects the row at `index`, remembering what it shows.
     fn select_row(&mut self, index: usize) {
+        self.details_scroll = 0;
         if self.shows_groups() {
             let name = self.process_groups().into_iter().nth(index).map(|g| g.name);
             if name.is_some() {
@@ -300,25 +322,34 @@ impl App {
     }
 
     /// Synchronizes the table selection index with `selected_pid` after the
-    /// rows were re-sorted or filtered. Call before drawing.
+    /// rows were re-sorted or filtered. Call before drawing. With nothing
+    /// picked, the first row is selected and the list stays at its top.
     pub fn sync_selection(&mut self) {
         if self.shows_groups() {
             let groups = self.process_groups();
-            let index = self
-                .selected_group
-                .as_ref()
-                .and_then(|name| groups.iter().position(|g| g.name == *name))
-                // Its last process exited: keep the cursor at the same row.
-                .unwrap_or_else(|| self.table_state.selected().unwrap_or(0))
-                .min(groups.len().saturating_sub(1));
-            self.selected_group = groups.get(index).map(|g| g.name.clone());
-            self.table_state
-                .select(self.selected_group.is_some().then_some(index));
+            let index = match &self.selected_group {
+                Some(name) => groups
+                    .iter()
+                    .position(|g| g.name == *name)
+                    // Its last process exited: keep the cursor at the same row.
+                    .unwrap_or_else(|| self.table_state.selected().unwrap_or(0))
+                    .min(groups.len().saturating_sub(1)),
+                None => 0,
+            };
+            let name = groups.get(index).map(|g| g.name.clone());
+            self.table_state.select(name.is_some().then_some(index));
+            if self.selected_group.is_some() {
+                self.selected_group = name;
+            }
             return;
         }
         let rows = self.process_rows();
         if rows.is_empty() {
             self.table_state.select(None);
+            return;
+        }
+        if self.selected_pid.is_none() {
+            self.table_state.select(Some(0));
             return;
         }
         let index = self
@@ -331,6 +362,27 @@ impl App {
         let pid = rows[index].info.pid;
         self.table_state.select(Some(index));
         self.selected_pid = Some(pid);
+    }
+
+    /// Picks the highlighted row, if none was picked: for keys that act on
+    /// the selection, which must not become another process afterwards.
+    fn pick_selection(&mut self) {
+        let picked = if self.shows_groups() {
+            self.selected_group.is_some()
+        } else {
+            self.selected_pid.is_some()
+        };
+        if !picked && let Some(index) = self.table_state.selected() {
+            self.select_row(index);
+        }
+    }
+
+    /// Whether the process box is hidden (`v`).
+    fn processes_hidden(&self) -> bool {
+        self.config
+            .tui
+            .hidden_panels
+            .contains(&OverviewSection::Processes)
     }
 
     /// Folds or unfolds the selected process of the tree, or (`all`) every
@@ -355,6 +407,7 @@ impl App {
             self.set_status(status.to_owned());
         } else {
             self.sync_selection();
+            self.pick_selection();
             let rows = self.process_rows();
             let Some(row) = rows.iter().find(|r| Some(r.info.pid) == self.selected_pid) else {
                 return;
@@ -380,6 +433,12 @@ impl App {
             self.should_quit = true;
             return None;
         }
+        if is_chord(&key) {
+            if self.editing_filter {
+                self.edit_filter(key.code);
+            }
+            return None;
+        }
         if let Some(confirm) = self.confirm.take() {
             // Only an explicit "y" sends the signal; anything else cancels.
             if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
@@ -402,17 +461,36 @@ impl App {
                     self.filter.pop();
                 }
                 KeyCode::Char(c) => self.filter.push(c),
+                KeyCode::Up => self.move_selection(-1, self.row_count()),
+                KeyCode::Down => self.move_selection(1, self.row_count()),
                 _ => {}
             }
             return None;
         }
 
+        if self.processes_hidden() && is_process_key(key.code) {
+            self.set_status("processes are hidden (v, then p shows them)".to_owned());
+            return None;
+        }
         if self.details {
             // Esc or Enter closes the details; other keys work underneath
             // (moving the selection shows the next process's details).
-            if matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
-                self.details = false;
-                return None;
+            match key.code {
+                KeyCode::Esc | KeyCode::Enter => {
+                    self.details = false;
+                    self.details_scroll = 0;
+                    return None;
+                }
+                KeyCode::PageDown if self.details_overflow > 0 => {
+                    self.details_scroll =
+                        (self.details_scroll + DETAILS_STEP).min(self.details_overflow);
+                    return None;
+                }
+                KeyCode::PageUp if self.details_overflow > 0 => {
+                    self.details_scroll = self.details_scroll.saturating_sub(DETAILS_STEP);
+                    return None;
+                }
+                _ => {}
             }
         }
         if self.shows_groups()
@@ -423,12 +501,24 @@ impl App {
             self.set_status("Enter, then pick one process".to_owned());
             return None;
         }
+        if matches!(
+            key.code,
+            KeyCode::Enter | KeyCode::Char('k' | 'K' | 'p' | ']' | '[' | 'x')
+        ) {
+            self.pick_selection();
+        }
         let rows_len = self.row_count();
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Enter if self.shows_groups() => {
                 self.sync_selection();
+                self.pick_selection();
                 self.open_group = self.selected_group.clone();
+                // Start at the top, unless one of these was picked before.
+                let rows = self.process_rows();
+                if !rows.iter().any(|r| Some(r.info.pid) == self.selected_pid) {
+                    self.selected_pid = None;
+                }
                 self.sync_selection();
             }
             KeyCode::Enter => self.details = self.selected_pid.is_some(),
@@ -439,7 +529,16 @@ impl App {
             KeyCode::Down => self.move_selection(1, rows_len),
             KeyCode::PageUp => self.move_selection(-20, rows_len),
             KeyCode::PageDown => self.move_selection(20, rows_len),
-            KeyCode::Home => self.move_selection(isize::MIN / 2, rows_len),
+            KeyCode::Home => {
+                self.move_selection(isize::MIN / 2, rows_len);
+                // Back to whatever is first, unless the details of one
+                // process are open.
+                if self.shows_groups() {
+                    self.selected_group = None;
+                } else if !self.details {
+                    self.selected_pid = None;
+                }
+            }
             KeyCode::End => self.move_selection(isize::MAX / 2, rows_len),
             KeyCode::Left => self.step_sort(-1),
             KeyCode::Right => self.step_sort(1),
@@ -511,6 +610,23 @@ impl App {
             _ => {}
         }
         None
+    }
+
+    /// Ctrl with a letter while typing a filter, as in a shell.
+    fn edit_filter(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('u') => self.filter.clear(),
+            KeyCode::Char('w') => {
+                let rest = self.filter.trim_end();
+                let word = rest.rfind(' ').map_or(0, |space| space + 1);
+                self.filter.truncate(word);
+            }
+            // What Backspace sends in some terminals.
+            KeyCode::Char('h') => {
+                self.filter.pop();
+            }
+            _ => {}
+        }
     }
 
     fn move_selection(&mut self, delta: isize, rows_len: usize) {
@@ -740,6 +856,38 @@ impl App {
         self.set_status(format!("interval {next} ms"));
         Command::SetInterval(self.interval)
     }
+}
+
+/// Whether the key is about the process box ("processes" in the help).
+fn is_process_key(code: KeyCode) -> bool {
+    matches!(
+        code,
+        KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::PageUp
+            | KeyCode::PageDown
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::Enter
+            | KeyCode::Char(
+                '/' | 'f'
+                    | 'r'
+                    | 'e'
+                    | 'E'
+                    | ' '
+                    | 't'
+                    | 'G'
+                    | 'C'
+                    | 'x'
+                    | 'k'
+                    | 'K'
+                    | 'p'
+                    | ']'
+                    | '['
+            )
+    )
 }
 
 #[cfg(test)]
@@ -981,7 +1129,8 @@ mod tests {
         app.handle_key(key(KeyCode::Enter));
         assert!(!app.shows_groups() && !app.details);
         assert_eq!(pids(&app), [30, 31]);
-        assert_eq!(app.selected_pid, Some(30), "one that is listed");
+        assert_eq!(app.table_state.selected(), Some(0), "one that is listed");
+        assert_eq!(app.selected_pid, None);
         // Esc clears a filter first.
         app.filter = "31".to_owned();
         assert_eq!(pids(&app), [31]);
@@ -1160,6 +1309,162 @@ mod tests {
         snapshot.processes[1].run_time_secs = 5;
         app.apply(Event::Snapshot(Box::new(snapshot)));
         assert_eq!(pids(&app).len(), 5);
+    }
+
+    /// The same processes with other CPU percentages, in the order given.
+    fn with_cpu(app: &mut App, percents: &[f32]) {
+        let mut snapshot = app.snapshot.clone().unwrap();
+        for (process, cpu) in snapshot.processes.iter_mut().zip(percents) {
+            process.cpu_percent = *cpu;
+        }
+        app.apply(Event::Snapshot(Box::new(snapshot)));
+        app.sync_selection();
+    }
+
+    #[test]
+    fn the_list_stays_at_the_top_until_a_process_is_picked() {
+        let mut app = app_with(vec![
+            process(10, "bash", 9.0, false),
+            process(30, "python", 5.0, false),
+            process(40, "cc", 1.0, false),
+        ]);
+        app.sync_selection();
+        assert_eq!(app.table_state.selected(), Some(0));
+        // The busiest one calms down: the list does not follow it.
+        with_cpu(&mut app, &[0.0, 5.0, 8.0]);
+        assert_eq!(app.table_state.selected(), Some(0));
+        assert_eq!(pids(&app)[0], 40);
+        // Nor do the programs start in the middle.
+        app.handle_key(key(KeyCode::Char('G')));
+        app.sync_selection();
+        assert_eq!(app.table_state.selected(), Some(0));
+        with_cpu(&mut app, &[0.0, 9.0, 8.0]);
+        assert_eq!(app.table_state.selected(), Some(0));
+        app.handle_key(key(KeyCode::Char('G')));
+        app.sync_selection();
+
+        // Picked, it is followed, until Home.
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(app.selected_pid, Some(40));
+        with_cpu(&mut app, &[7.0, 9.0, 0.0]);
+        assert_eq!(app.table_state.selected(), Some(2));
+        app.handle_key(key(KeyCode::Home));
+        with_cpu(&mut app, &[7.0, 1.0, 0.0]);
+        assert_eq!(app.table_state.selected(), Some(0));
+        assert_eq!(pids(&app)[0], 10);
+    }
+
+    #[test]
+    fn keys_act_on_the_first_process_and_stay_with_it() {
+        let processes = || {
+            vec![
+                process(10, "bash", 9.0, false),
+                process(30, "python", 5.0, false),
+            ]
+        };
+        let mut app = app_with(processes());
+        app.sync_selection();
+        app.handle_key(key(KeyCode::Char('k')));
+        assert_eq!(app.confirm.as_ref().map(|c| c.pid), Some(10));
+        // Another process is first by now: the answer is about this one.
+        with_cpu(&mut app, &[0.0, 5.0]);
+        let sent = app.handle_key(key(KeyCode::Char('y')));
+        assert!(matches!(sent, Some(Command::Signal { pid: 10, .. })));
+
+        let mut app = app_with(processes());
+        app.sync_selection();
+        app.handle_key(key(KeyCode::Enter));
+        with_cpu(&mut app, &[0.0, 5.0]);
+        assert!(app.details);
+        assert_eq!(app.selected_pid, Some(10), "the details stay");
+
+        let mut app = app_with(processes());
+        app.sync_selection();
+        app.handle_key(key(KeyCode::Char('x')));
+        assert_eq!(app.exit_watch.pids(), [10]);
+    }
+
+    #[test]
+    fn letters_with_ctrl_or_alt_are_not_those_letters() {
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let mut app = app_with(vec![process(10, "bash", 9.0, false)]);
+        app.sync_selection();
+        app.handle_key(ctrl('k'));
+        app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::ALT));
+        assert!(app.confirm.is_none());
+
+        // In the filter they edit as in a shell, or do nothing: a pasted
+        // line break is Ctrl+J.
+        app.handle_key(key(KeyCode::Char('/')));
+        let type_in = |app: &mut App, text: &str| {
+            for c in text.chars() {
+                app.handle_key(key(KeyCode::Char(c)));
+            }
+        };
+        type_in(&mut app, "my ba");
+        app.handle_key(ctrl('j'));
+        assert_eq!(app.filter, "my ba");
+        app.handle_key(ctrl('w'));
+        assert_eq!(app.filter, "my ");
+        app.handle_key(ctrl('w'));
+        assert_eq!(app.filter, "");
+        type_in(&mut app, "bash");
+        app.handle_key(ctrl('h'));
+        assert_eq!(app.filter, "bas");
+        app.handle_key(ctrl('u'));
+        assert_eq!(app.filter, "");
+        // AltGr on Windows types a character.
+        app.handle_key(KeyEvent::new(
+            KeyCode::Char('@'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        ));
+        assert_eq!(app.filter, "@");
+
+        // A question is only answered by a plain "y".
+        app.handle_key(key(KeyCode::Esc));
+        app.handle_key(key(KeyCode::Char('k')));
+        assert!(app.handle_key(ctrl('y')).is_none());
+        assert!(app.confirm.is_some());
+    }
+
+    #[test]
+    fn arrows_select_while_a_filter_is_typed() {
+        let mut app = app_with(vec![
+            process(10, "bash", 9.0, false),
+            process(11, "bash", 5.0, false),
+        ]);
+        app.sync_selection();
+        app.handle_key(key(KeyCode::Char('/')));
+        app.handle_key(key(KeyCode::Char('b')));
+        app.handle_key(key(KeyCode::Down));
+        assert!(app.editing_filter);
+        assert_eq!(app.selected_pid, Some(11));
+    }
+
+    #[test]
+    fn keys_leave_hidden_processes_alone() {
+        let mut app = app_with(vec![process(10, "bash", 9.0, false)]);
+        app.sync_selection();
+        app.config.tui.hidden_panels = vec![OverviewSection::Processes];
+        let view = app.process_view();
+        for code in "/fkKpx][reEtGC ".chars().map(KeyCode::Char).chain([
+            KeyCode::Enter,
+            KeyCode::Down,
+            KeyCode::Right,
+        ]) {
+            app.status = None;
+            assert!(app.handle_key(key(code)).is_none(), "{code:?}");
+            assert!(
+                app.status().is_some_and(|s| s.contains("hidden")),
+                "{code:?}"
+            );
+        }
+        assert!(app.confirm.is_none() && !app.editing_filter && !app.details);
+        assert!(app.exit_watch.pids().is_empty());
+        assert_eq!(app.process_view(), view);
+        // The other keys work.
+        app.handle_key(key(KeyCode::Char('i')));
+        assert_eq!(app.status(), Some("addresses hidden"));
     }
 
     #[test]

@@ -810,9 +810,7 @@ impl RigtopApp {
         match result {
             Ok(config) => self.apply_config(config),
             Err(err) => {
-                // The first line names the file and the problem.
-                let reason = err.to_string();
-                let reason = reason.lines().next().unwrap_or_default().to_owned();
+                let reason = err.brief();
                 for host in &mut self.hosts {
                     host.state
                         .set_status(format!("configuration not applied: {reason}"));

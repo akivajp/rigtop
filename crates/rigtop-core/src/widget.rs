@@ -14,7 +14,8 @@
 //! ```
 //!
 //! Every field is optional; `text` is accepted for `value`. `level` is one
-//! of `normal`, `dim`, `ok`, `warn`, `bad`; `gauge` is a fraction (0-1)
+//! of `normal`, `dim`, `ok`, `warn`, `bad` (the widget says so when it is
+//! another word, or anything else does not fit); `gauge` is a fraction (0-1)
 //! drawn as a bar, colored from green to red along its length, or in the
 //! row's `level` color with `"gauge_style": "level"` (for amounts left,
 //! where a full bar is good). Commands run on the machine that displays them, through
@@ -43,6 +44,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::config::{BuiltinWidget, Sound, WidgetConfig};
 
@@ -265,14 +267,50 @@ pub enum Level {
     Bad,
 }
 
-/// JSON if the output looks like it, else one row per line.
+/// JSON if the output looks like it, else one row per line (also JSON that
+/// does not fit; see [`read_output`]).
 pub fn parse_output(stdout: &str) -> WidgetOutput {
+    read_output(stdout).unwrap_or_else(|_| plain_output(stdout))
+}
+
+/// Like [`parse_output`], but JSON that is not a widget's output (a `level`
+/// that does not exist, ...) gives the reason.
+pub fn read_output(stdout: &str) -> Result<WidgetOutput, String> {
     let trimmed = stdout.trim();
-    if trimmed.starts_with('{')
-        && let Ok(output) = serde_json::from_str::<WidgetOutput>(trimmed)
-    {
-        return output;
+    if !trimmed.starts_with('{') {
+        return Ok(plain_output(stdout));
     }
+    let Ok(mut json) = serde_json::from_str::<Value>(trimmed) else {
+        // Text that happens to start with a brace.
+        return Ok(plain_output(stdout));
+    };
+    accept_loose_values(&mut json);
+    serde_json::from_value(json).map_err(|err| format!("the command's JSON does not fit: {err}"))
+}
+
+/// Takes what scripts easily print: `null` for a field left out, and a
+/// number where a text goes (`"value": 3`).
+fn accept_loose_values(json: &mut Value) {
+    const TEXTS: &[&str] = &["label", "value", "text", "hint", "id", "state", "title"];
+    let Value::Object(output) = json else {
+        return;
+    };
+    output.retain(|_, value| !value.is_null());
+    for items in output.values_mut().filter_map(Value::as_array_mut) {
+        for item in items.iter_mut().filter_map(Value::as_object_mut) {
+            item.retain(|_, value| !value.is_null());
+            for (name, value) in item.iter_mut() {
+                if value.is_number() && TEXTS.contains(&name.as_str()) {
+                    *value = Value::String(value.to_string());
+                }
+            }
+        }
+    }
+}
+
+/// One row per line.
+fn plain_output(stdout: &str) -> WidgetOutput {
+    let trimmed = stdout.trim();
     WidgetOutput {
         rows: trimmed
             .lines()
@@ -415,7 +453,7 @@ impl CommandRunner {
             .name("rigtop-widget".to_owned())
             .spawn(move || {
                 while !stopping.load(Ordering::Relaxed) {
-                    let result = run_command(&command, timeout).map(|out| parse_output(&out));
+                    let result = run_command(&command, timeout).and_then(|out| read_output(&out));
                     if let (Some(announcer), Ok(output)) = (&mut announcer, &result) {
                         let new = announcer.update(&output.watch, Instant::now());
                         let mut pending = pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -725,6 +763,47 @@ mod tests {
         assert_eq!(text.rows[1].value, "EUR/JPY 163.9");
         // Not valid JSON: shown as text rather than lost.
         assert_eq!(parse_output("{oops").rows[0].value, "{oops");
+        assert_eq!(read_output("{oops").unwrap().rows[0].value, "{oops");
+    }
+
+    #[test]
+    fn json_that_does_not_fit_says_why() {
+        let typo = r#"{"rows":[{"value":"x","level":"error"}]}"#;
+        let reason = read_output(typo).unwrap_err();
+        assert!(
+            reason.contains("unknown variant `error`") && reason.contains("`bad`"),
+            "{reason}"
+        );
+        assert!(read_output(r#"{"rows":[{"gauge":"half"}]}"#).is_err());
+
+        // What is clear enough is taken.
+        let output = read_output(
+            r#"{"rows":[{"label":null,"value":3,"gauge":null},{"text":1.5}],"watch":null}"#,
+        )
+        .unwrap();
+        assert_eq!(output.rows[0].label, "");
+        assert_eq!(output.rows[0].value, "3");
+        assert_eq!(output.rows[1].value, "1.5");
+        assert!(output.watch.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_widget_shows_why_its_json_does_not_fit() {
+        let runner = CommandRunner::spawn(
+            r#"echo '{"rows":[{"value":"x","level":"error"}]}'"#.to_owned(),
+            Duration::from_secs(60),
+            Duration::from_secs(5),
+            None,
+            || {},
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while runner.state().updated.is_none() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let state = runner.state();
+        assert!(state.output.is_none(), "{state:?}");
+        assert!(state.error.unwrap().contains("unknown variant `error`"));
     }
 
     #[cfg(unix)]

@@ -64,6 +64,14 @@ const CPU_BOX_SHARE_PERCENT: u16 = 28;
 /// The CPU box never takes more than this share of the height; denser cell
 /// styles are used instead.
 const CPU_BOX_MAX_PERCENT: u16 = 45;
+/// Narrowest process box next to the left column; on narrower terminals it
+/// goes under it, keeping at least these rows.
+const PROC_MIN_WIDTH: u16 = 34;
+const PROC_MIN_HEIGHT: u16 = 8;
+/// Columns a program's name keeps before other columns are left out.
+const PROGRAM_MIN_WIDTH: u16 = 8;
+/// Lines of a message that does not fit on a border, at most.
+const MESSAGE_MAX_LINES: usize = 4;
 /// Smallest useful heights of the left column boxes (borders included).
 const MIN_BOX_HEIGHT: u16 = 3;
 /// Lines below the core grid (load/temperatures, power/fans).
@@ -97,33 +105,35 @@ pub fn draw_in(frame: &mut Frame, app: &mut App, area: Rect) {
     // The table state is mutated while rendering rows that borrow `app`;
     // move it out for the duration of the frame.
     let mut table_state = std::mem::take(&mut app.table_state);
-    let hit = draw_screen(frame, app, &mut table_state, area);
+    let mut details_overflow = 0;
+    let hit = draw_screen(frame, app, &mut table_state, &mut details_overflow, area);
     app.table_state = table_state;
     app.proc_hit = hit;
+    app.details_overflow = details_overflow;
+    app.details_scroll = app.details_scroll.min(details_overflow);
 }
 
 /// Draws everything and returns where the process table went (for the mouse).
+/// Sets `details_overflow` to the lines of the details that did not fit.
 fn draw_screen(
     frame: &mut Frame,
     app: &App,
     table_state: &mut TableState,
+    details_overflow: &mut usize,
     area: Rect,
 ) -> Option<ProcTableHit> {
     let Some(snapshot) = &app.snapshot else {
-        // Connection errors (e.g. "Permission denied (publickey)") show
-        // under the waiting message.
-        let mut lines = vec![Line::from(dim(app.waiting_message.clone()))];
-        if let Some(status) = app.status() {
-            lines.push(Line::from(colored(status.to_owned(), WARN)));
-        }
-        let waiting = Paragraph::new(lines).alignment(Alignment::Center);
+        let lines = waiting_lines(app, area.width as usize);
         let [_, middle, _] = Layout::vertical([
             Constraint::Fill(1),
-            Constraint::Length(2),
+            Constraint::Length(lines.len() as u16),
             Constraint::Fill(1),
         ])
         .areas(area);
-        frame.render_widget(waiting, middle);
+        frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), middle);
+        if let Some(status) = app.status() {
+            draw_message(frame, area, status);
+        }
         return None;
     };
 
@@ -143,15 +153,31 @@ fn draw_screen(
     ]
     .into_iter()
     .any(shown);
-    let left_width = match (left_shown, shown(OverviewSection::Processes)) {
+    let processes_shown = shown(OverviewSection::Processes);
+    let left_width = match (left_shown, processes_shown) {
         (true, true) => percent(area.width, 45).max(44).min(area.width),
         (true, false) => area.width,
         (false, _) => 0,
     };
-    let [left, right] =
-        Layout::horizontal([Constraint::Length(left_width), Constraint::Fill(1)]).areas(bottom);
+    let left_heights =
+        |area: Rect| left_column_heights(snapshot, area, &shown, app.config.gpu.integrated);
+    let (left, right) = if left_shown && processes_shown && area.width - left_width < PROC_MIN_WIDTH
+    {
+        // Too narrow side by side: the processes go under the others, which
+        // take half of the height at most.
+        let height = (bottom.height / 2).min(bottom.height.saturating_sub(PROC_MIN_HEIGHT));
+        let heights = left_heights(Rect { height, ..bottom });
+        let [left, right] =
+            Layout::vertical([Constraint::Length(heights.total()), Constraint::Fill(1)])
+                .areas(bottom);
+        (left, right)
+    } else {
+        let [left, right] =
+            Layout::horizontal([Constraint::Length(left_width), Constraint::Fill(1)]).areas(bottom);
+        (left, right)
+    };
 
-    let heights = left_column_heights(snapshot, left, &shown, app.config.gpu.integrated);
+    let heights = left_heights(left);
     let [mem, gpu, storage, net] = Layout::vertical([
         Constraint::Length(heights.memory),
         Constraint::Length(heights.gpu),
@@ -172,7 +198,7 @@ fn draw_screen(
     if heights.network > 0 {
         draw_network(frame, app, snapshot, net);
     }
-    let hit = shown(OverviewSection::Processes).then(|| {
+    let hit = processes_shown.then(|| {
         // The per-container summary (`C`) above the table, at most a third.
         let containers = if app.show_containers {
             rigtop_core::view::container_usage(snapshot)
@@ -195,10 +221,16 @@ fn draw_screen(
     });
 
     if app.details
+        && processes_shown
         && !app.shows_groups()
         && let Some(pid) = app.selected_pid
     {
-        draw_details(frame, right, app, snapshot, pid);
+        *details_overflow = draw_details(frame, right, bottom, app, snapshot, pid);
+    }
+    if let Some(status) = app.status()
+        && (!processes_shown || !fits_border(status, right.width))
+    {
+        draw_message(frame, area, status);
     }
     if let Some(confirm) = &app.confirm {
         draw_confirm(
@@ -213,6 +245,62 @@ fn draw_screen(
     hit
 }
 
+/// What a host without data shows: that it is waited for and, when the
+/// connection fails, since when and why (e.g. "Permission denied
+/// (publickey)"), all of it.
+pub(super) fn waiting_lines(app: &App, width: usize) -> Vec<Line<'static>> {
+    let parts = [
+        (Some(app.waiting_message.clone()), DIM),
+        (app.offline_note(), BAD),
+        (app.connection_error.clone(), WARN),
+    ];
+    parts
+        .into_iter()
+        .filter_map(|(text, color)| Some((text?, color)))
+        .flat_map(|(text, color)| {
+            format::wrap(&text, width)
+                .into_iter()
+                .map(move |line| Line::from(colored(line.trim_end().to_owned(), color)))
+        })
+        .collect()
+}
+
+/// Whether `text` fits on the border of a box `width` wide, a space on
+/// either side.
+fn fits_border(text: &str, width: u16) -> bool {
+    Span::raw(text).width() + 4 <= width as usize
+}
+
+/// The lines of a message `width` columns wide, a few at most.
+pub(super) fn message_lines(text: &str, width: u16) -> Vec<String> {
+    let width = usize::from(width.saturating_sub(2)).max(1);
+    let mut lines = format::wrap(text, width);
+    if lines.len() > MESSAGE_MAX_LINES {
+        lines.truncate(MESSAGE_MAX_LINES);
+        let last = lines.last_mut().expect("at least one line");
+        *last = format::truncate(&format!("{}{}", last.trim_end(), " ".repeat(width)), width);
+    }
+    lines
+}
+
+/// Writes `text` over the bottom lines of `area`: a message where there is
+/// no border for it, or too long for one.
+pub(super) fn draw_message(frame: &mut Frame, area: Rect, text: &str) {
+    let lines = message_lines(text, area.width);
+    let height = (lines.len() as u16).min(area.height);
+    let rect = Rect {
+        y: area.bottom() - height,
+        height,
+        ..area
+    };
+    let lines: Vec<Line> = lines
+        .into_iter()
+        .map(|line| Line::from(colored(format!(" {line}"), WARN)))
+        .collect();
+    frame.render_widget(Clear, rect);
+    frame.render_widget(Paragraph::new(lines), rect);
+}
+
 /// Box heights of the left column; 0 means the box is not shown.
 #[derive(Debug, PartialEq, Eq)]
 struct LeftHeights {
@@ -220,6 +308,12 @@ struct LeftHeights {
     gpu: u16,
     storage: u16,
     network: u16,
+}
+
+impl LeftHeights {
+    fn total(&self) -> u16 {
+        self.memory + self.gpu + self.storage + self.network
+    }
 }
 
 /// Distributes the left column by priority:
@@ -2134,29 +2228,41 @@ fn process_block(app: &App, count: String, hints: &[&str], width: u16) -> Block<
         let snapshot = app.snapshot.as_ref()?;
         rigtop_core::view::port_filter_note(snapshot, &app.filter)
     };
-    let footer = match app.status().map(str::to_owned).or_else(port_note) {
+    let footer = match status_on_border(app, width).or_else(port_note) {
         Some(status) => Line::from(colored(format!(" {status} "), WARN)),
-        None => {
-            // The width includes the two border columns, subtract them.
-            let budget = width.saturating_sub(2) as usize;
-            let mut text = String::new();
-            // Count terminal columns, not bytes: the arrows take 3 bytes each.
-            let mut used = 0;
-            for hint in hints {
-                let width = Span::raw(*hint).width();
-                if used + width + 1 > budget {
-                    break;
-                }
-                text.push_str(hint);
-                used += width;
-            }
-            text.push(' ');
-            Line::from(dim(text))
-        }
+        None => fit_hints(hints, width),
     };
     panel("proc", PROC_TITLE)
         .title_top(Line::from(title).right_aligned())
         .title_bottom(footer)
+}
+
+/// The status message, if it fits on the border of a box `width` wide (else
+/// [`draw_message`] shows it).
+fn status_on_border(app: &App, width: u16) -> Option<String> {
+    app.status()
+        .filter(|status| fits_border(status, width))
+        .map(str::to_owned)
+}
+
+/// As many of `hints` as fit on the border of a box `width` wide, the most
+/// important first.
+fn fit_hints(hints: &[&str], width: u16) -> Line<'static> {
+    // The width includes the two border columns, subtract them.
+    let budget = width.saturating_sub(2) as usize;
+    let mut text = String::new();
+    // Count terminal columns, not bytes: the arrows take 3 bytes each.
+    let mut used = 0;
+    for hint in hints {
+        let width = Span::raw(*hint).width();
+        if used + width + 1 > budget {
+            break;
+        }
+        text.push_str(hint);
+        used += width;
+    }
+    text.push(' ');
+    Line::from(dim(text))
 }
 
 /// A column header, marked when the table is sorted by it.
@@ -2396,7 +2502,7 @@ fn draw_processes(
         area.width,
     );
     let columns = process_columns(area.width.saturating_sub(2), Optional::of(snapshot), tree);
-    let widths: Vec<Constraint> = columns.iter().map(|c| c.constraint(tree)).collect();
+    let widths = column_constraints(&columns, area.width.saturating_sub(2), tree);
     let column_rects = split_columns(&widths, area);
     let width_of = |column: ProcColumn| {
         let index = columns.iter().position(|c| *c == column);
@@ -2579,14 +2685,28 @@ impl ProcColumn {
             ProcColumn::Vram => 6,
         }
     }
+}
 
-    fn constraint(self, tree: bool) -> Constraint {
-        match self {
+/// The widths of `columns` in a table `width` wide.
+fn column_constraints(columns: &[ProcColumn], width: u16, tree: bool) -> Vec<Constraint> {
+    // Where it gets tight the names give way, never a digit: a pid or a
+    // percentage cut off reads as another one.
+    let others: u16 = columns
+        .iter()
+        .filter(|c| **c != ProcColumn::Program)
+        .map(|c| c.width(tree) + 1)
+        .sum();
+    columns
+        .iter()
+        .map(|column| match column {
             // The command line takes all remaining width.
             ProcColumn::Command => Constraint::Fill(1),
+            ProcColumn::Program => {
+                Constraint::Length(column.width(tree).min(width.saturating_sub(others)))
+            }
             other => Constraint::Length(other.width(tree)),
-        }
-    }
+        })
+        .collect()
 }
 
 /// Which optional columns have data on a host.
@@ -2608,7 +2728,8 @@ impl Optional {
     }
 }
 
-/// Columns that fit in `width`: Pid, Program, Mem and Cpu% always, then
+/// Columns that fit in `width`: Pid, Program, Mem and Cpu% always (but for
+/// terminals too narrow even for these, which lose Mem, then Pid), then
 /// User, Container, Gpu%, VRAM, Disk, Thr and Command as space allows (GPU
 /// columns only on hosts with GPUs, Thr only where thread counts exist,
 /// Container only where processes run in containers). Returned in display
@@ -2631,6 +2752,13 @@ fn process_columns(width: u16, has: Optional, tree: bool) -> Vec<ProcColumn> {
     ];
     // Every column is followed by one space of column spacing.
     let used = |cols: &[ProcColumn]| cols.iter().map(|c| c.width(tree) + 1).sum::<u16>();
+    let least =
+        |cols: &[ProcColumn]| used(cols) - ProcColumn::Program.width(tree) + PROGRAM_MIN_WIDTH;
+    for column in [ProcColumn::Memory, ProcColumn::Pid] {
+        if least(&chosen) > width + 1 {
+            chosen.retain(|c| *c != column);
+        }
+    }
     for column in optional {
         let available = match column {
             ProcColumn::Gpu | ProcColumn::Vram => has.gpus,
@@ -2653,8 +2781,6 @@ fn process_columns(width: u16, has: Optional, tree: bool) -> Vec<ProcColumn> {
         .collect()
 }
 
-/// The selected process's details over the lower part of `area` (the
-/// process box), so the selected row usually stays in sight above.
 /// What the details say about a watched process.
 fn exit_watch_text(state: rigtop_core::view::WatchState) -> String {
     match state {
@@ -2667,7 +2793,18 @@ fn exit_watch_text(state: rigtop_core::view::WatchState) -> String {
     }
 }
 
-fn draw_details(frame: &mut Frame, area: Rect, app: &App, snapshot: &Snapshot, pid: u32) {
+/// The selected process's details over the lower part of `beside` (the
+/// process box), so the selected row usually stays in sight above; over all
+/// of `below` (everything under the CPU box) where they need more room.
+/// Returns how many lines did not fit even there.
+fn draw_details(
+    frame: &mut Frame,
+    beside: Rect,
+    below: Rect,
+    app: &App,
+    snapshot: &Snapshot,
+    pid: u32,
+) -> usize {
     let rows = rigtop_core::view::process_details(snapshot, pid, std::time::SystemTime::now()).map(
         |mut rows| {
             if app.exit_watch.contains(pid) {
@@ -2681,40 +2818,74 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App, snapshot: &Snapshot, p
             rows
         },
     );
-    let mut lines: Vec<Line> = match rows {
-        Some(rows) => rows
-            .into_iter()
-            .map(|(label, value)| {
-                Line::from(vec![
-                    colored(format!("{label:<10}"), PROC_TITLE),
-                    Span::raw(value),
-                ])
-            })
-            .collect(),
-        None => vec![Line::from(dim(format!("process {pid} has exited")))],
-    };
-    lines.push(Line::from(dim(
-        "Enter/Esc: close   ↑↓: other processes   x: notify on exit",
-    )));
-    // Rows after wrapping (long command lines), plus the borders.
-    let inner_width = area.width.saturating_sub(2).max(1) as usize;
-    let wrapped: usize = lines
-        .iter()
-        .map(|line| line.width().div_ceil(inner_width).max(1))
-        .sum();
-    let height = (wrapped as u16 + 2).min(area.height);
+    let mut rows = rows.unwrap_or_else(|| vec![("", format!("process {pid} has exited"))]);
+    let mut area = beside;
+    let mut lines = details_lines(&rows, area.width);
+    let room = |area: Rect| usize::from(area.height.saturating_sub(2));
+    if lines.len() > room(area) {
+        area = below;
+        lines = details_lines(&rows, area.width);
+    }
+    if lines.len() > room(area)
+        && let Some(index) = rows.iter().position(|(label, _)| *label == "Command")
+    {
+        // Still more than fits: what tells processes apart comes first.
+        let command = rows.remove(index);
+        rows.insert(1.min(rows.len()), command);
+        lines = details_lines(&rows, area.width);
+    }
+    let overflow = lines.len().saturating_sub(room(area));
+    let scroll = app.details_scroll.min(overflow);
+    let height = (lines.len() as u16).saturating_add(2).min(area.height);
     let rect = Rect {
         y: area.bottom() - height,
         height,
         ..area
     };
+    let more = match overflow - scroll {
+        0 => " PgUp back".to_owned(),
+        rest => format!(" PgDn {rest} more"),
+    };
+    let mut hints = vec![
+        " Enter/Esc close",
+        "  ↑↓ other processes",
+        "  x notify on exit",
+    ];
+    if overflow > 0 {
+        hints.insert(0, &more);
+        hints[1] = "  Enter/Esc close";
+    }
+    let footer = match status_on_border(app, rect.width) {
+        Some(status) => Line::from(colored(format!(" {status} "), WARN)),
+        None => fit_hints(&hints, rect.width),
+    };
     frame.render_widget(Clear, rect);
     frame.render_widget(
-        Paragraph::new(lines)
-            .block(panel("details", PROC_TITLE))
-            .wrap(ratatui::widgets::Wrap { trim: false }),
+        Paragraph::new(lines.split_off(scroll))
+            .block(panel("details", PROC_TITLE).title_bottom(footer)),
         rect,
     );
+    overflow
+}
+
+/// "Label     value" for each of `rows`, wrapped inside a box `width` wide.
+fn details_lines(rows: &[(&str, String)], width: u16) -> Vec<Line<'static>> {
+    const LABEL: usize = 10;
+    let width = usize::from(width.saturating_sub(2)).max(1);
+    rows.iter()
+        .flat_map(|(label, value)| {
+            let mut wrapped = format::wrap(&format!("{label:<LABEL$}{value}"), width).into_iter();
+            // The labels are short words: the first line holds them whole,
+            // unless the box is narrower than that.
+            let first = wrapped.next().unwrap_or_default();
+            let (label, value) = first.split_at_checked(LABEL).unwrap_or((&first, ""));
+            let first = Line::from(vec![
+                colored(label.to_owned(), PROC_TITLE),
+                Span::raw(value.to_owned()),
+            ]);
+            std::iter::once(first).chain(wrapped.map(Line::from))
+        })
+        .collect()
 }
 
 /// Asks before a signal is sent; `hidden` processes are folded under `pid`.
@@ -3455,6 +3626,130 @@ mod tests {
         for (w, h) in [(20, 10), (1, 1), (80, 24), (44, 8)] {
             render(&mut app, w, h);
         }
+    }
+
+    /// An app with processes whose cells fill their columns.
+    fn busy_app() -> App {
+        let mut app = App::new(Config::default(), Duration::from_secs(1));
+        let mut snapshot = sample_snapshot();
+        snapshot.processes = (0..30)
+            .map(|i| ProcessInfo {
+                pid: 104_520 + i,
+                name: format!("worker-{i:03}"),
+                user: "alice".to_owned(),
+                cpu_percent: 150.0 - i as f32,
+                memory_bytes: 632 << 10,
+                threads: Some(4),
+                state: "Sleeping".to_owned(),
+                nice: Some(0),
+                command: format!("/usr/bin/worker {} --last-option", "--option ".repeat(40)),
+                listening: Some(Vec::new()),
+                ..Default::default()
+            })
+            .collect();
+        snapshot.process_count = 30;
+        app.apply(Event::Snapshot(Box::new(snapshot)));
+        app
+    }
+
+    #[test]
+    fn narrow_terminals_never_cut_a_number() {
+        let mut app = busy_app();
+        for tree in [false, true] {
+            app.tree = tree;
+            for width in 26..=100 {
+                let screen = render(&mut app, width, 24);
+                let row = screen.lines().find(|l| l.contains("104520"));
+                let row = row.unwrap_or_else(|| panic!("no process at {width}:\n{screen}"));
+                assert!(row.contains("104520 "), "{width}: {row}");
+                assert!(row.contains("150.0"), "{width}: {row}");
+                if width >= 38 {
+                    assert!(row.contains("632K "), "{width}: {row}");
+                }
+                let header = screen.lines().find(|l| l.contains("Pid ")).unwrap();
+                assert!(header.contains("Cpu%▼"), "{width}: {header}");
+            }
+        }
+        app.tree = false;
+        // One above the other, memory first, or side by side.
+        let screen = render(&mut app, 60, 24);
+        let row_of = |screen: &str, text: &str| screen.lines().position(|l| l.contains(text));
+        assert!(row_of(&screen, "╭ mem") < row_of(&screen, "╭ proc"));
+        assert!(screen.matches("worker-0").count() >= 5, "{screen}");
+        let screen = render(&mut app, 80, 24);
+        assert_eq!(row_of(&screen, "╭ mem"), row_of(&screen, "╭ proc"));
+        for (width, height) in [(77, 1), (60, 9), (60, 12), (25, 24), (10, 40)] {
+            render(&mut app, width, height);
+        }
+    }
+
+    #[test]
+    fn details_are_reachable_on_a_small_terminal() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = busy_app();
+        app.selected_pid = Some(104_525);
+        app.details = true;
+        let press = |app: &mut App, code| {
+            app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        };
+        let screen = render(&mut app, 80, 24);
+        for expected in ["(pid 104525)", "--last-option", "Enter/Esc close", " more"] {
+            assert!(screen.contains(expected), "{expected}: {screen}");
+        }
+        assert!(!screen.contains("Listening"), "{screen}");
+        for _ in 0..5 {
+            press(&mut app, KeyCode::PageDown);
+        }
+        let screen = render(&mut app, 80, 24);
+        assert!(screen.contains("Listening"), "{screen}");
+        assert!(screen.contains("PgUp back"), "{screen}");
+        press(&mut app, KeyCode::PageUp);
+        assert!(render(&mut app, 80, 24).contains(" more"));
+        assert_eq!(app.selected_pid, Some(104_525), "the same process");
+
+        // With room for all of it, the pages move the selection as ever.
+        let screen = render(&mut app, 120, 50);
+        for expected in ["Listening", "--last-option", "Enter/Esc close"] {
+            assert!(screen.contains(expected), "{expected}: {screen}");
+        }
+        assert!(screen.contains("worker-000"), "the list above: {screen}");
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(app.selected_pid, Some(104_545));
+        for (width, height) in [(1, 1), (20, 10), (44, 8), (30, 12)] {
+            render(&mut app, width, height);
+        }
+    }
+
+    #[test]
+    fn messages_are_shown_whole_and_without_the_process_box() {
+        let mut app = busy_app();
+        let message = "failed: cannot send SIGTERM to process 104520: Operation not permitted";
+        app.set_status(message.to_owned());
+        let screen = render(&mut app, 80, 24);
+        assert!(screen.contains(message), "{screen}");
+        // Short ones stay on the border of the box.
+        app.set_status("tree view".to_owned());
+        let screen = render(&mut app, 80, 24);
+        assert!(screen.contains("╰ tree view ─"), "{screen}");
+
+        app.config.tui.hidden_panels = vec![OverviewSection::Processes];
+        let screen = render(&mut app, 80, 24);
+        assert!(screen.contains("tree view"), "{screen}");
+    }
+
+    #[test]
+    fn a_host_without_data_says_why_in_full() {
+        let mut app = App::new(Config::default(), Duration::from_secs(60));
+        app.waiting_message = "connecting to nas…".to_owned();
+        let error = "ssh: connect to host nas port 22: Connection timed out (retrying in 5s)";
+        app.apply(Event::Error(error.to_owned()));
+        // Not a message that goes away after a few seconds.
+        assert!(app.status().is_none());
+        let screen = render(&mut app, 80, 24);
+        assert!(screen.contains("offline for"), "{screen}");
+        assert!(screen.contains(error), "{screen}");
+        let narrow = render(&mut app, 40, 24);
+        assert!(narrow.contains("(retrying in 5s)"), "{narrow}");
     }
 
     #[test]

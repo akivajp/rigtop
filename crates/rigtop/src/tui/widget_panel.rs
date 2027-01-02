@@ -19,6 +19,8 @@ pub const MIN_TERMINAL_WIDTH: u16 = 120;
 const TITLE: Color = Color::Rgb(225, 140, 185);
 const LABEL_WIDTH: usize = 8;
 const GAUGE_WIDTH: usize = 10;
+/// Lines of a failed command's message.
+const MAX_ERROR_LINES: usize = 4;
 
 /// Stacks the widgets top-down, each as tall as its content; the ones that
 /// do not fit are left out.
@@ -58,7 +60,12 @@ fn widget_lines(widget: &Widget, width: usize) -> Vec<Line<'static>> {
                 .map(|row| row_line(row, width))
                 .collect();
             if let Some(error) = &state.error {
-                lines.push(Line::from(colored(format::truncate(error, width), BAD)));
+                lines.extend(
+                    format::wrap(error, width)
+                        .into_iter()
+                        .take(MAX_ERROR_LINES)
+                        .map(|line| Line::from(colored(line, BAD))),
+                );
             }
             if widget.is_stale(&state)
                 && let Some(at) = state.updated

@@ -7,6 +7,52 @@ include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- TUI: while typing a filter, `Ctrl+W` deletes a word, `Ctrl+U` everything,
+  and `↑` `↓` select a process.
+- TUI: the process details scroll with `PgUp` and `PgDn` when they do not fit,
+  and so do the current alerts in the alerts window as you pick one.
+- TUI: the overview shows one line per host when the terminal is too small for
+  the cards, and the tab bar moves along so that the open tab is in sight.
+
+### Changed
+
+- TUI: until you select a process, the top row stays the selected one as the
+  list changes; `Home` returns to that.
+- TUI: on a narrow terminal, the boxes are stacked instead of squeezed side by
+  side, and the process table drops columns rather than cutting numbers.
+- `rigtop` says when the file given with `--config` does not exist, and, when
+  not started in a terminal, that it needs one.
+
+### Fixed
+
+- TUI: the selection stuck to the process that was on top at the start, so
+  `k` could be about a process you had not picked.
+- TUI: keys pressed with Ctrl or Alt acted as the plain key (`Ctrl+K` asked to
+  kill) or were typed into the filter.
+- TUI: process keys now say so when the process list is hidden.
+- TUI: a mouse click or the wheel no longer reaches the process list behind
+  the help, the alerts or a question, and snoozing stays on the alert you
+  picked when the list changes.
+- TUI: messages (e.g. why a host does not connect) were cut without a sign when
+  too long, and did not show at all in the overview or with the process list
+  hidden. The error of a configuration file says what is wrong in which
+  line, and stays until the file is fixed (the GUI's has the reason too).
+- TUI: `u` on a host that is not connected, or does not tell its version, says
+  why there is nothing to update.
+- `rigtop --watch`: the time the computer slept no longer counts as silence of
+  the hosts, which raised "unreachable" alerts on waking up.
+- Widgets: a command whose JSON does not fit (e.g. an unknown `level`) showed
+  the raw JSON; the widget now says what is wrong. `null` counts as left out,
+  and numbers are taken where text is expected.
+
+### Security
+
+- More secrets in process command lines are hidden: tokens in URLs
+  (`?token=`), in JSON arguments, and under names that end in a word such as
+  `password` or `token` without a separator (`PGPASSWORD=`).
+
 ## [0.41.0] - 2026-12-27
 
 ### Added

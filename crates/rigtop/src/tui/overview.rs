@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Paragraph};
 use rigtop_core::config::{IntegratedGpu, OverviewProcessColumn, OverviewSection};
 use rigtop_core::format;
 use rigtop_core::snapshot::Snapshot;
@@ -15,7 +15,7 @@ use super::app::App;
 use super::graph::{self, BrailleGraph};
 use super::ui::{
     BAD, BORDER, DIM, GPU_TITLE, OK, PROC_TITLE, WARN, colored, dim, link_label, meter,
-    percent_color, temperature_color,
+    percent_color, temperature_color, waiting_lines,
 };
 
 /// What a host box shows, top to bottom: lines of text, and history
@@ -38,6 +38,15 @@ const MAX_NET_GRAPH_ROWS: usize = 14;
 
 /// Narrowest host box; more hosts than fit side by side wrap to new rows.
 const BOX_MIN_WIDTH: u16 = 52;
+/// Lowest host box, borders included; where they would be lower, the hosts
+/// are listed one per line instead.
+const BOX_MIN_HEIGHT: u16 = 5;
+/// Columns a host's name gets at most in that list.
+const MAX_NAME_WIDTH: usize = 20;
+/// Columns left for a note in the tab bar that are worth starting it.
+const MIN_NOTE_WIDTH: usize = 12;
+/// Columns for how many tabs are out of sight on one side ("‹12 ").
+const TAB_MARK_WIDTH: u16 = 4;
 /// Alerts listed per host box.
 const MAX_ALERTS: usize = 3;
 
@@ -97,8 +106,45 @@ fn attention(host: &HostTui) -> u8 {
     attention_rank(&alerts, app.connection_error.is_some(), stale)
 }
 
+/// A tab of the bar.
+struct Tab {
+    spans: Vec<Span<'static>>,
+    target: View,
+}
+
+impl Tab {
+    fn width(&self) -> u16 {
+        self.spans.iter().map(|s| s.width() as u16).sum()
+    }
+}
+
+/// The key that shows the host at `index`, if it has one.
+fn host_key(index: usize) -> String {
+    if index < 9 {
+        format!(" {} ", index + 1)
+    } else {
+        "   ".to_owned()
+    }
+}
+
+/// The range of `widths` (each followed by two columns) to show in `room`
+/// columns: with the one at `selected`, from the first as long as it fits.
+fn visible_tabs(widths: &[u16], selected: usize, room: u16) -> std::ops::Range<usize> {
+    let total = |range: std::ops::Range<usize>| widths[range].iter().map(|w| w + 2).sum::<u16>();
+    let mut start = 0;
+    while start < selected && total(start..selected + 1) > room {
+        start += 1;
+    }
+    let mut end = selected + 1;
+    while end < widths.len() && total(start..end + 1) <= room {
+        end += 1;
+    }
+    start..end
+}
+
 /// Draws "0 Overview  1 ● local  2 ● zefat" and returns the clickable
-/// region of each tab.
+/// region of each tab. With more hosts than fit, the tab shown stays in
+/// sight, and so do the number of unread alerts and the help's key.
 pub fn draw_tabs(
     frame: &mut Frame,
     area: Rect,
@@ -107,60 +153,28 @@ pub fn draw_tabs(
     unread: (usize, Option<Severity>),
     release_note: Option<&str>,
 ) -> Vec<(Rect, View)> {
-    let mut spans = Vec::new();
-    let mut regions = Vec::new();
-    let mut x = area.x;
-    let selected = Style::default()
+    let mut tabs = vec![Tab {
+        spans: vec![dim(" 0 "), Span::raw("Overview ")],
+        target: View::Overview,
+    }];
+    tabs.extend(hosts.iter().enumerate().map(|(index, host)| Tab {
+        spans: vec![
+            dim(host_key(index)),
+            colored("● ", host_status(host).0),
+            Span::raw(format!("{} ", host.spec.name)),
+        ],
+        target: View::Host(index),
+    }));
+    let selected = tabs.iter().position(|t| t.target == view).unwrap_or(0);
+    let highlight = Style::default()
         .bg(Color::Rgb(45, 55, 80))
         .add_modifier(Modifier::BOLD);
-    let mut push_tab =
-        |spans: &mut Vec<Span<'static>>, parts: Vec<Span<'static>>, target: View, x: &mut u16| {
-            let width: u16 = parts.iter().map(|s| s.width() as u16).sum();
-            let style = if target == view {
-                selected
-            } else {
-                Style::default()
-            };
-            for part in parts {
-                let part_style = part.style;
-                spans.push(Span::styled(part.content, part_style.patch(style)));
-            }
-            regions.push((Rect::new(*x, area.y, width, 1), target));
-            spans.push(Span::raw("  "));
-            *x += width + 2;
-        };
-    push_tab(
-        &mut spans,
-        vec![dim(" 0 "), Span::raw("Overview ")],
-        View::Overview,
-        &mut x,
-    );
-    for (index, host) in hosts.iter().enumerate() {
-        let (color, _) = host_status(host);
-        let key = if index < 9 {
-            format!(" {} ", index + 1)
-        } else {
-            "   ".to_owned()
-        };
-        push_tab(
-            &mut spans,
-            vec![
-                dim(key),
-                colored("● ", color),
-                Span::raw(format!("{} ", host.spec.name)),
-            ],
-            View::Host(index),
-            &mut x,
-        );
+    for span in &mut tabs[selected].spans {
+        span.style = span.style.patch(highlight);
     }
-    if let Some(note) = release_note {
-        spans.push(colored(note.to_owned(), OK));
-        spans.push(Span::raw("  "));
-    }
-    if let Some(badge) = super::alert_log::unread_badge(unread) {
-        spans.push(badge);
-        spans.push(Span::raw("  "));
-    }
+
+    let badge = super::alert_log::unread_badge(unread);
+    let note = release_note.map(|note| colored(note.to_owned(), OK));
     // In the overview, `u` updates every remote host with an older rigtop.
     let outdated = hosts
         .iter()
@@ -168,21 +182,89 @@ pub fn draw_tabs(
         .filter_map(|h| h.app.snapshot.as_ref())
         .filter(|s| rigtop_core::update::updatable(&s.host.rigtop_version, &s.host.os))
         .count();
-    if view == View::Overview && outdated > 0 {
-        spans.push(colored(format!("u: update agents ({outdated})"), WARN));
-        spans.push(Span::raw("  "));
-    }
-    // The most hints that fit whole.
-    let used: usize = spans.iter().map(Span::width).sum();
-    let hint = [
+    let agents = (view == View::Overview && outdated > 0)
+        .then(|| colored(format!("u: update agents ({outdated})"), WARN));
+    let hints = [
         "Tab/0-9: switch  a: alerts  ?: help",
         "Tab/0-9: switch  ?: help",
         "?: help",
-    ]
-    .into_iter()
-    .find(|hint| used + hint.len() <= area.width as usize);
-    spans.extend(hint.map(dim));
+    ];
+
+    let widths: Vec<u16> = tabs.iter().map(Tab::width).collect();
+    let tabs_width: usize = widths.iter().map(|w| *w as usize + 2).sum();
+    let spaced = |span: &Option<Span>| span.as_ref().map_or(0, |s| s.width() + 2);
+    let least_hint = hints[2].len();
+    let width = area.width as usize;
+    let mut spans = Vec::new();
+    let mut regions = Vec::new();
+    // Adds tabs from column `x` on; returns where they end.
+    let mut push_tabs = |spans: &mut Vec<Span<'static>>, tabs: Vec<Tab>, mut x: u16| {
+        for tab in tabs {
+            let width = tab.width();
+            regions.push((Rect::new(x, area.y, width, 1), tab.target));
+            x += width + 2;
+            spans.extend(tab.spans);
+            spans.push(Span::raw("  "));
+        }
+        x
+    };
+    let used = tabs_width + spaced(&badge) + least_hint;
+    if used <= width {
+        // Every tab, and what there is to say as far as it fits.
+        push_tabs(&mut spans, tabs, area.x);
+        let mut left = width - used;
+        for (i, text) in [note, badge, agents].into_iter().enumerate() {
+            let Some(text) = text else {
+                continue;
+            };
+            if i == 1 {
+                // The room for this one is set aside already.
+                spans.extend([text, Span::raw("  ")]);
+            } else if left >= (text.width() + 2).min(MIN_NOTE_WIDTH) {
+                let cut = format::truncate(&text.content, left.saturating_sub(2));
+                left -= Span::raw(cut.as_str()).width() + 2;
+                spans.extend([Span::styled(cut, text.style), Span::raw("  ")]);
+            }
+        }
+        // The most hints that fit whole.
+        let hint = hints.into_iter().find(|h| h.len() <= left + least_hint);
+        spans.extend(hint.map(dim));
+        frame.render_widget(Paragraph::new(Line::from(spans)), area);
+        return regions;
+    }
+    // Too many tabs: those around the selected one, and the rest at the
+    // right edge.
+    let mut right: Vec<Span> = Vec::new();
+    if let Some(badge) = badge {
+        right.extend([badge, Span::raw("  ")]);
+    }
+    right.push(dim(hints[2]));
+    let right_width = right.iter().map(|s| s.width() as u16).sum::<u16>();
+    // Room for the mark on the left only when tabs are out of sight there.
+    let room = area.width.saturating_sub(right_width + TAB_MARK_WIDTH);
+    let mut shown = visible_tabs(&widths, selected, room);
+    let mut x = area.x;
+    let mark = |text: String| dim(format::pad(&text, TAB_MARK_WIDTH as usize));
+    if shown.start > 0 {
+        shown = visible_tabs(&widths, selected, room.saturating_sub(TAB_MARK_WIDTH));
+        spans.push(mark(format!("‹{}", shown.start)));
+        x += TAB_MARK_WIDTH;
+    }
+    let after = tabs.len() - shown.end;
+    tabs.truncate(shown.end);
+    let tabs = tabs.split_off(shown.start);
+    let end = push_tabs(&mut spans, tabs, x);
+    if after > 0 {
+        spans.push(mark(format!("{after}›")));
+    }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    let rest = area.right().saturating_sub(end.min(area.right()));
+    let right_area = Rect {
+        x: area.right() - right_width.min(rest),
+        width: right_width.min(rest),
+        ..area
+    };
+    frame.render_widget(Paragraph::new(Line::from(right)), right_area);
     regions
 }
 
@@ -194,16 +276,18 @@ pub fn draw_overview(
     include_local: bool,
     processes: usize,
 ) {
-    let mut visible: Vec<&HostTui> = hosts
+    // With their places in the tab bar.
+    let mut visible: Vec<(usize, &HostTui)> = hosts
         .iter()
-        .filter(|h| include_local || !h.spec.is_local())
+        .enumerate()
+        .filter(|(_, h)| include_local || !h.spec.is_local())
         .collect();
     if visible
         .first()
-        .is_some_and(|h| h.app.config.overview.alerts_first)
+        .is_some_and(|(_, h)| h.app.config.overview.alerts_first)
     {
         // Stable: hosts of the same rank keep the configured order.
-        visible.sort_by_key(|h| attention(h));
+        visible.sort_by_key(|(_, h)| attention(h));
     }
     if visible.is_empty() {
         let text = "no hosts to show: add [[hosts]] to the configuration or use --host";
@@ -214,11 +298,16 @@ pub fn draw_overview(
     let rows = visible.len().div_ceil(columns);
     let box_width = area.width / columns as u16;
     let box_height = area.height / rows as u16;
+    if box_height < BOX_MIN_HEIGHT {
+        draw_host_list(frame, area, &visible);
+        draw_overview_hint(frame, area);
+        return;
+    }
     for (row, row_hosts) in visible.chunks(columns).enumerate() {
         let row = row as u16;
         // Boxes of a row are laid out together so their sections line up.
         let mut cards = Vec::new();
-        for (col, host) in row_hosts.iter().enumerate() {
+        for (col, (_, host)) in row_hosts.iter().enumerate() {
             let col = col as u16;
             let width = if col as usize == columns - 1 {
                 area.width - box_width * col
@@ -255,6 +344,10 @@ pub fn draw_overview(
             draw_rows(frame, *inner, card.app, rows);
         }
     }
+    draw_overview_hint(frame, area);
+}
+
+fn draw_overview_hint(frame: &mut Frame, area: Rect) {
     let hint = dim(" l: toggle this machine ");
     // One column in from the right, so that it leaves the corner of a box
     // that reaches the bottom row.
@@ -267,6 +360,90 @@ pub fn draw_overview(
     if area.height > 4 {
         frame.render_widget(Paragraph::new(hint), hint_area);
     }
+}
+
+/// The overview with more hosts than there is room for boxes: a line each,
+/// with its key, CPU, memory and worst alert.
+fn draw_host_list(frame: &mut Frame, area: Rect, hosts: &[(usize, &HostTui)]) {
+    // The last line is for the hint, and for how many did not fit.
+    let room = usize::from(area.height.saturating_sub(1)).max(1);
+    let name_width = hosts
+        .iter()
+        .map(|(_, h)| Span::raw(h.spec.name.as_str()).width())
+        .max()
+        .unwrap_or(0)
+        .min(MAX_NAME_WIDTH);
+    let mut lines: Vec<Line> = hosts
+        .iter()
+        .take(room)
+        .map(|(index, host)| host_line(*index, host, name_width, area.width as usize))
+        .collect();
+    if hosts.len() > room {
+        lines.push(Line::from(dim(format!(
+            "   {} more hosts (Tab)",
+            hosts.len() - room
+        ))));
+    }
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// " 3 ● nas   CPU  12%  Mem  45%  ▲ md0 (raid1) degraded (+2)".
+fn host_line(index: usize, host: &HostTui, name_width: usize, width: usize) -> Line<'static> {
+    let app = &host.app;
+    let (color, state) = host_status(host);
+    let mut spans = vec![
+        dim(host_key(index)),
+        colored("● ", color),
+        Span::styled(
+            format::pad(&host.spec.name, name_width),
+            Style::default().fg(PROC_TITLE).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+    ];
+    let lost = app.connection_error.as_ref().map(|error| {
+        let note = app
+            .offline_note()
+            .unwrap_or_else(|| "disconnected".to_owned());
+        (format!("{note}: {error}"), WARN)
+    });
+    let mut note = lost.unwrap_or((state, color));
+    if let Some(snapshot) = &app.snapshot {
+        let cpu = snapshot.cpu.total_percent;
+        let memory = &snapshot.memory;
+        let used = memory.used_bytes as f64 / memory.total_bytes.max(1) as f64 * 100.0;
+        spans.extend([
+            dim("CPU "),
+            colored(format!("{cpu:>3.0}%"), percent_color(cpu as f64)),
+            dim("  Mem "),
+            colored(format!("{used:>3.0}%"), percent_color(used)),
+            Span::raw("  "),
+        ]);
+        let alerts = app.alerts(snapshot);
+        if app.connection_error.is_none()
+            // The first of the most severe ones.
+            && let Some(worst) = alerts.iter().rev().max_by_key(|a| a.severity)
+        {
+            let color = match worst.severity {
+                Severity::Critical => BAD,
+                Severity::Warning => WARN,
+            };
+            let more = match alerts.len() - 1 {
+                0 => String::new(),
+                more => format!(" (+{more})"),
+            };
+            note = (format!("▲ {}{more}", worst.text), color);
+        }
+    }
+    if note.1 == OK {
+        // Nothing to say about it.
+        note.1 = DIM;
+    }
+    let used: usize = spans.iter().map(Span::width).sum();
+    spans.push(colored(
+        format::truncate(&note.0, width.saturating_sub(used)),
+        note.1,
+    ));
+    Line::from(spans)
 }
 
 /// Draws a host's box with its title; the area inside it.
@@ -317,15 +494,8 @@ fn draw_box_frame(frame: &mut Frame, area: Rect, host: &HostTui) -> Rect {
 
 /// The box of a host still waiting for its first snapshot.
 fn draw_waiting(frame: &mut Frame, inner: Rect, app: &App) {
-    let mut lines = vec![Line::from(dim(app.waiting_message.clone()))];
-    if let Some(note) = app.offline_note() {
-        lines.push(Line::from(colored(note, BAD)));
-    }
-    if let Some(error) = &app.connection_error {
-        lines.push(Line::from(colored(error.clone(), WARN)));
-    }
-    // Connection errors can be long: wrap them inside the box.
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+    let lines = waiting_lines(app, inner.width as usize);
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 /// One host box of a row of boxes laid out together.
@@ -1098,6 +1268,133 @@ mod tests {
             })
             .collect();
         snapshot
+    }
+
+    /// Hosts named h1, h2... with a snapshot each; h3 has a full disk.
+    fn hosts(count: usize) -> Vec<HostTui> {
+        use rigtop_core::demo::DemoHost;
+        use rigtop_core::hosts::{HostKind, HostSpec};
+        use rigtop_core::snapshot::FilesystemUsage;
+        use rigtop_core::worker::Event;
+        use std::time::Duration;
+        (1..=count)
+            .map(|i| {
+                let spec = HostSpec {
+                    name: format!("h{i}"),
+                    kind: HostKind::Demo(DemoHost::Nas),
+                    sections: vec![OverviewSection::Cpu, OverviewSection::Memory],
+                    alerts: Default::default(),
+                };
+                let mut host = HostTui::start(spec, &Default::default(), Duration::from_secs(60));
+                let mut shot = snapshot(0);
+                shot.cpu.total_percent = i as f32;
+                if i == 3 {
+                    shot.filesystems = vec![FilesystemUsage {
+                        mount_points: vec!["/srv".to_owned()],
+                        total_bytes: 100,
+                        available_bytes: 1,
+                        ..Default::default()
+                    }];
+                }
+                host.app.apply(Event::Snapshot(Box::new(shot)));
+                host
+            })
+            .collect()
+    }
+
+    fn draw(width: u16, height: u16, draw: impl FnOnce(&mut Frame)) -> String {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(draw).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let rows: Vec<String> = (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect();
+        rows.join("\n")
+    }
+
+    #[test]
+    fn the_selected_tab_stays_in_sight() {
+        let hosts = hosts(13);
+        let unread = (3, Some(Severity::Critical));
+        for width in [60, 80, 100, 120] {
+            for index in 0..hosts.len() {
+                let mut regions = Vec::new();
+                let view = View::Host(index);
+                let bar = draw(width, 1, |f| {
+                    regions = draw_tabs(f, f.area(), &hosts, view, unread, None);
+                });
+                let name = format!("● h{} ", index + 1);
+                assert!(bar.contains(&name), "{width}: {bar}");
+                assert!(bar.ends_with("alerts 3  ?: help"), "{width}: {bar}");
+                // A click on a tab reaches the host written there.
+                for (rect, target) in regions {
+                    let text: String = bar
+                        .chars()
+                        .skip(rect.x as usize)
+                        .take(rect.width as usize)
+                        .collect();
+                    let expected = match target {
+                        View::Overview => " 0 Overview ".to_owned(),
+                        View::Host(i) => format!("{}● h{} ", host_key(i), i + 1),
+                    };
+                    assert_eq!(text, expected, "{width}: {bar}");
+                }
+            }
+        }
+        // How many are out of sight on either side.
+        let bar = draw(80, 1, |f| {
+            draw_tabs(f, f.area(), &hosts, View::Host(8), unread, None);
+        });
+        assert!(bar.starts_with('‹') && bar.contains('›'), "{bar}");
+    }
+
+    #[test]
+    fn a_long_note_leaves_room_for_the_alerts_and_the_help() {
+        let hosts = hosts(4);
+        let unread = (3, Some(Severity::Critical));
+        let note = Some("rigtop 9.99.0 available (U: update)");
+        let bar = draw(80, 1, |f| {
+            draw_tabs(f, f.area(), &hosts, View::Overview, unread, note);
+        });
+        assert!(
+            bar.contains("h4") && bar.contains("alerts 3  ?: help"),
+            "{bar}"
+        );
+        let bar = draw(160, 1, |f| {
+            draw_tabs(f, f.area(), &hosts, View::Overview, unread, note);
+        });
+        assert!(bar.contains("(U: update)  alerts 3  Tab/0-9"), "{bar}");
+    }
+
+    #[test]
+    fn many_hosts_are_listed_one_per_line() {
+        let hosts = hosts(13);
+        let overview = |width, height| {
+            draw(width, height, |f| {
+                draw_overview(f, f.area(), &hosts, true, 5)
+            })
+        };
+        let screen = overview(80, 23);
+        for i in 1..=13 {
+            let line = screen.lines().nth(i - 1).unwrap();
+            assert!(line.contains(&format!("● h{i} ")), "{screen}");
+            assert!(line.contains(&format!("CPU {i:>3}%")), "{screen}");
+        }
+        assert!(
+            screen.lines().nth(2).unwrap().contains("▲ /srv"),
+            "{screen}"
+        );
+        assert!(screen.contains("l: toggle this machine"));
+        // Too low even for that: says so.
+        let screen = overview(80, 10);
+        assert!(screen.contains("4 more hosts"), "{screen}");
+        // Boxes where they have room for more than their borders.
+        let screen = overview(120, 39);
+        assert!(screen.contains("╭ ● h13"), "{screen}");
+        for (width, height) in [(1, 1), (20, 2), (80, 4)] {
+            overview(width, height);
+        }
     }
 
     /// The text of each row, graphs as "<graph>".

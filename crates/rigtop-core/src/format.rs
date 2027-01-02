@@ -122,6 +122,38 @@ pub fn pad(text: &str, width: usize) -> String {
     out
 }
 
+/// Breaks `text` into lines of at most `width` terminal columns, between
+/// words where possible. Line breaks in it count as spaces.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let text = text.trim_end().replace('\n', " ");
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for word in text.split_inclusive(' ') {
+        let length = word.trim_end().width();
+        // A word longer than a line starts here and is cut.
+        if used > 0 && used + length > width && length <= width {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        for ch in word.chars() {
+            let w = ch.width().unwrap_or(0);
+            if used + w > width && used > 0 {
+                if ch == ' ' {
+                    continue;
+                }
+                lines.push(std::mem::take(&mut line));
+                used = 0;
+            }
+            line.push(ch);
+            used += w;
+        }
+    }
+    lines.push(line);
+    lines
+}
+
 /// A percentage right-aligned in 4 columns (`" 12%"`), or `" --%"` when it
 /// is unknown (e.g. Intel GPU utilization).
 pub fn percent(value: Option<f32>) -> String {
@@ -131,6 +163,17 @@ pub fn percent(value: Option<f32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wraps_between_words() {
+        assert_eq!(wrap("", 10), [""]);
+        assert_eq!(wrap("one two three", 20), ["one two three"]);
+        assert_eq!(wrap("one two three", 8), ["one two ", "three"]);
+        assert_eq!(wrap("one two\nthree", 7), ["one two", "three"]);
+        // Too long for any line, and two columns per character.
+        assert_eq!(wrap("see /a/long/path", 8), ["see /a/l", "ong/path"]);
+        assert_eq!(wrap("日本語", 4), ["日本", "語"]);
+    }
 
     #[test]
     fn percent_or_unknown() {
