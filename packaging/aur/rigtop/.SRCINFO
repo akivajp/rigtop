@@ -1,6 +1,6 @@
 pkgbase = rigtop
 	pkgdesc = System monitor for workstations, laptops and NAS (TUI and native GUI), a btop alternative with storage health, GPU usage and many hosts over SSH
-	pkgver = 0.41.0
+	pkgver = 0.42.0
 	pkgrel = 1
 	url = https://github.com/akivajp/rigtop
 	arch = x86_64
@@ -21,7 +21,7 @@ pkgbase = rigtop
 	optdepends = nvidia-utils: NVIDIA GPUs
 	optdepends = openssh: monitoring remote hosts
 	options = !lto
-	source = rigtop-0.41.0.tar.gz::https://github.com/akivajp/rigtop/archive/v0.41.0.tar.gz
-	sha256sums = d5768fbd7b3236cbcd1d0e066072c9da67f5ea6a2aea1d34f7b5314f517b095b
+	source = rigtop-0.42.0.tar.gz::https://github.com/akivajp/rigtop/archive/v0.42.0.tar.gz
+	sha256sums = e1e9fa5fdf421a8b6b524348c996b1d009ff552fca6fea30348983c22ea182cf
 
 pkgname = rigtop

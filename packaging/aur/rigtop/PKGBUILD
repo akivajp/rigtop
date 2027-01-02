@@ -1,7 +1,7 @@
 # Maintainer: Akiva Miura <akiva.miura@gmail.com>
 
 pkgname=rigtop
-pkgver=0.41.0
+pkgver=0.42.0
 pkgrel=1
 pkgdesc='System monitor for workstations, laptops and NAS (TUI and native GUI), a btop alternative with storage health, GPU usage and many hosts over SSH'
 arch=('x86_64' 'aarch64')
@@ -17,7 +17,7 @@ optdepends=('smartmontools: SMART data (set up with sudo rigtop --install-collec
             'openssh: monitoring remote hosts')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-sha256sums=('d5768fbd7b3236cbcd1d0e066072c9da67f5ea6a2aea1d34f7b5314f517b095b')
+sha256sums=('e1e9fa5fdf421a8b6b524348c996b1d009ff552fca6fea30348983c22ea182cf')
 
 prepare() {
   cd "$pkgname-$pkgver"

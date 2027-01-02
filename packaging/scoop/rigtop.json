@@ -1,19 +1,19 @@
 {
-    "version": "0.41.0",
+    "version": "0.42.0",
     "description": "System monitor for workstations, laptops and NAS (terminal UI and native GUI), a btop alternative with storage health, GPU usage and many hosts over SSH",
     "homepage": "https://github.com/akivajp/rigtop",
     "license": "MIT|Apache-2.0",
     "notes": "Temperatures, fans and CPU power come from LibreHardwareMonitor; rigtop-gui's \"set up...\" button installs and configures it.",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/akivajp/rigtop/releases/download/v0.41.0/rigtop-v0.41.0-x86_64-pc-windows-msvc.zip",
-            "hash": "06f5c8d2acae2674e612eb6d74965253c0c0ab85207058a5794a86f53c2dfb54",
-            "extract_dir": "rigtop-v0.41.0-x86_64-pc-windows-msvc"
+            "url": "https://github.com/akivajp/rigtop/releases/download/v0.42.0/rigtop-v0.42.0-x86_64-pc-windows-msvc.zip",
+            "hash": "4d873e57b5719fdf53be2719a3f04ed31cd50fb7c982cf5432fe3f7b3dc7d134",
+            "extract_dir": "rigtop-v0.42.0-x86_64-pc-windows-msvc"
         },
         "arm64": {
-            "url": "https://github.com/akivajp/rigtop/releases/download/v0.41.0/rigtop-v0.41.0-aarch64-pc-windows-msvc.zip",
-            "hash": "c464e9799316024b7063f2e9da655fef4119ad0252af8e73bbb20bb9c010c998",
-            "extract_dir": "rigtop-v0.41.0-aarch64-pc-windows-msvc"
+            "url": "https://github.com/akivajp/rigtop/releases/download/v0.42.0/rigtop-v0.42.0-aarch64-pc-windows-msvc.zip",
+            "hash": "39a72045e89cacbc5ffdf493159764fe1ba41868ae6b7c0ca76ffee5ef6c06ad",
+            "extract_dir": "rigtop-v0.42.0-aarch64-pc-windows-msvc"
         }
     },
     "bin": [
