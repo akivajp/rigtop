@@ -9,7 +9,7 @@ short_description = "この PC と、管理しているほかのマシンをま�
 description = '''
 Windows では、温度・ファン・CPU の電力は、別でインストールして動かす無料ソフト LibreHardwareMonitor から読み取ります。これが無くても、それ以外の項目はすべて表示できます。
 
-rigtop は、この PC と、管理しているワークステーション・ノート PC・自宅サーバー・NAS の状態を並べて表示します。コアごとの CPU 負荷、すべての GPU、メモリ、ドライブ、ネットワーク、プロセスに加えて、一般的なモニターでは見られないドライブの健康状態と RAID も監視します。
+rigtop は、この PC と、管理しているワークステーション・ノート PC・自宅サーバー・NAS の状態を並べて表示します。コアごとの CPU 負荷、すべての GPU、メモリ、ドライブ、ネットワーク、プロセスに加えて、ほかのモニターがあまり扱わない、ドライブの健康状態と RAID も監視します。
 
 この PC では:
 • コアごとの CPU 負荷とクロック。温度・ファン・電力は LibreHardwareMonitor から取得
@@ -20,7 +20,7 @@ rigtop は、この PC と、管理しているワークステーション・ノ
 SSH でほかのマシンも:
 • rigtop をインストールした Linux・macOS・Windows のホストを追加できます。Windows 標準の OpenSSH クライアントと手元の SSH 鍵で、接続先の rigtop を起動します。常駐サーバーも、ポート開放も不要です。
 • ホストごとのカードを並べたオーバービュー。注意が必要なホストを先頭に並べ替えることもできます
-• Linux ホストからは: SMART、mdadm の RAID と再同期の進捗、ZFS のプールとスクラブ、btrfs のエラー、プロセスごとのコンテナや仮想マシン、AMD・Intel の GPU、Network UPS Tools 経由の UPS
+• Linux ホストからは: SMART、mdadm の RAID と再同期の進捗、ZFS のプールと scrub、btrfs のエラー、プロセスごとのコンテナや仮想マシン、AMD・Intel の GPU、Network UPS Tools 経由の UPS
 • 指示したときだけ、遠隔ホストの rigtop を手元と同じバージョンへ更新します（接続先ホストが公式リリースをダウンロードします）
 
 ドライブの故障の兆候、RAID の縮退、空き容量の少ないディスク、CPU・GPU・ドライブの高温、メモリ不足を警告し、履歴も残します。1 時間・1 日・解消するまでスヌーズでき、しきい値はホストごとに設定できます。
@@ -68,7 +68,7 @@ developed_by = "Akiva Miura"
 
 [[screenshots]]
 file = "screenshots/1-overview.png"
-caption = "管理しているマシンを 1 画面に。注意が要るものは色で分かる"
+caption = "管理しているマシンを 1 画面に。注意が必要なものは色で分かる"
 
 [[screenshots]]
 file = "screenshots/2-workstation.png"

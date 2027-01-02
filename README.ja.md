@@ -19,7 +19,7 @@
 
 - btop のように、CPU（全体・コアごと・温度・クロック）、すべての GPU、メモリ、ストレージ、ネットワーク、プロセス一覧（終了・強制終了もできます）を1画面で見られます。
 - ほかのモニターがあまり扱わない**ストレージの健康状態**も見られます。対象は、mdadm の状態と再同期の進み具合、ZFS のプール（raidz・mirror などの構成、ドライブごとの状態と読み書き・チェックサムのエラー回数、直近の scrub、データのエラー）、btrfs の RAID 構成とデバイスごとのエラー回数、NVMe の温度、SMART です。ZFS の詳細は `zpool status` から読み取るため、多くの環境で root 権限は不要です。ZFS の読み込みキャッシュ（ARC）はメモリ欄に別行で表示し、解放できる分は使用中ではなく空きメモリに数えるため、ZFS を使うマシンがメモリ不足に見えることはありません。
-- プロセスごとに、GPU 使用率と VRAM、ディスク I/O、動いているコンテナや仮想マシン（Linux の Docker・Podman・Kubernetes・LXC・systemd-nspawn・libvirt・Proxmox VE）が分かります。GPU の値は、NVIDIA では NVML から、Linux の AMD・Intel ではドライバから読みます（AMD・Intel は自分のユーザーのプロセスの分だけ）。使用率は最も忙しいエンジンの値なので、動画の変換ではエンコーダーの使用率になります。
+- プロセスごとに、GPU 使用率と VRAM、ディスク I/O、動いているコンテナや仮想マシン（Linux の Docker・Podman・Kubernetes・LXC・systemd-nspawn・libvirt・Proxmox VE）が分かります。GPU の値は、NVIDIA では NVML から、Linux の AMD・Intel ではドライバから読みます（AMD・Intel は自分のユーザーのプロセスの分だけ）。使用率は最も忙しいエンジンの値なので、動画の変換ではエンコーダーの使用率になります。推論サーバー（vLLM・SGLang・llama-server など）には、動かしているモデルとポートも表示します。
 - CPU と GPU の消費電力の合計、ファンの回転数（系統ごとに好きな名前を付けられます）、[Network UPS Tools](#upsnetwork-ups-tools) 経由で UPS の状態が分かります。
 - **SSH だけで複数のホストを監視できます**。`rigtop --agent` が標準入出力で計測値を送るので、常駐プロセスもポート開放も不要です。
 
@@ -50,7 +50,7 @@ winget install rigtop
 
 - 設定と警告の履歴は、パッケージ専用のフォルダー `%LOCALAPPDATA%\Packages\C2B504BA.rigtop_1raghr5p0ryyw\LocalState` に保存します（GUI の「config…」と `rigtop --edit-config` はここのファイルを開きます）。アンインストールすると一緒に削除されます。
 - 新しいリリースの確認と自己更新は行いません（Store が更新を管理します）。
-- 「set up…」は [LibreHardwareMonitor](#librehardwaremonitor-で温度ファンcpu-の消費電力を表示する) を自動インストールする代わりに、設定手順を案内します（Store アプリはドライバーを伴うほかのソフトをインストールできないため）。
+- 「set up…」は [LibreHardwareMonitor](#librehardwaremonitor-で温度ファンcpu-の消費電力を表示する) を自動インストールする代わりに、設定手順を案内します（Store アプリはドライバを伴うほかのソフトをインストールできないため）。
 - `rigtop-gui` コマンドはありません（Store パッケージが持てるコマンドは 1 つです）。GUI はスタートメニューから起動し、`rigtop --demo` などのオプションは `rigtop` で使えます。
 
 このほか、後述の Scoop と zip でもインストールできます（Microsoft Store を無効にしている環境でも使えます）。
